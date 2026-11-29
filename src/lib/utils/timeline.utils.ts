@@ -138,7 +138,7 @@ export function moveTimelineThumb(e: MouseEvent, keepSelectedElement = false) {
 
     // if an element is selected reset it if the thumb is moved and we don't want to keep the selected element
     if (isAnElementSelected() && !keepSelectedElement) {
-        selectedElement.set({ elementId: '', mediaType: undefined })
+        selectedElement.set({ elementId: '', elementType: undefined })
     }
 
     const thumbBoundingRect = document.getElementById('timeline-thumb')?.getBoundingClientRect()
@@ -315,7 +315,7 @@ export function addElementToTimeline(trackEls: ITimelineElement[], newIndex: num
     };
 
     // automatically select duplicated element
-    selectedElement.set({ elementId: newElement.elementId, mediaType: newElement.type });
+    selectedElement.set({ elementId: newElement.elementId, elementType: newElement.type });
 
     return trackEls;
 }

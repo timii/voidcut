@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
-import type { ITimelineElement } from '$lib/interfaces/Timeline';
+import type { ITextTimelineElement, ITimelineElement } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import {
 	currentPlaybackTime,
 	maxPlaybackTime,
@@ -9,9 +10,13 @@ import {
 } from '../../stores/store';
 import { CONSTS } from './consts';
 import { pausePlayback, resumePlayback } from './playback.utils';
-import { getTimelineElementSpeed } from './timeline-settings.utils';
+import {
+	elementUsesSourceTiming,
+	getDefaultTimelineElementSettings,
+	getTimelineElementSpeed
+} from './timeline-settings.utils';
 import { getIndexOfSelectedElementInTracks, thumbOverSelectedElement } from './timeline.utils';
-import { elementIsAnImage, generateId } from './utils';
+import { generateId } from './utils';
 import { runTimelineEdit, timelineHistory } from './timeline-history.utils';
 
 export type HorizontalDirection = 'left' | 'right';
@@ -59,6 +64,31 @@ export function togglePlayback(): boolean {
 	return true;
 }
 
+export function addTextTimelineElement(): boolean {
+	if (get(previewPlaying)) {
+		return false;
+	}
+
+	const element: ITextTimelineElement = {
+		elementId: generateId(),
+		type: TEXT_ELEMENT_TYPE,
+		duration: 3000,
+		maxDuration: undefined,
+		playbackStartTime: get(currentPlaybackTime),
+		trimFromStart: 0,
+		trimFromEnd: 0,
+		settings: getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
+	};
+
+	runTimelineEdit(() => {
+		timelineTracks.update((tracks) => [{ trackId: generateId(), elements: [element] }, ...tracks]);
+		selectedElement.set({ elementId: element.elementId, elementType: TEXT_ELEMENT_TYPE });
+		return true;
+	});
+
+	return true;
+}
+
 export function deleteSelectedTimelineElement(): boolean {
 	if (get(previewPlaying)) {
 		return false;
@@ -82,7 +112,7 @@ export function deleteSelectedTimelineElement(): boolean {
 				index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
 			);
 		});
-		selectedElement.set({ mediaType: undefined, elementId: '' });
+		selectedElement.set({ elementType: undefined, elementId: '' });
 		return true;
 	});
 	return true;
@@ -99,39 +129,41 @@ export function splitSelectedTimelineElement(): boolean {
 		return false;
 	}
 
-	runTimelineEdit(() => timelineTracks.update((tracks) => {
-		const track = tracks[indices.rowIndex];
-		const element = track.elements[indices.elementIndex];
-		const newElement: ITimelineElement = { ...element, elementId: generateId() };
-		let newTrimFromStart = element.trimFromStart;
-		let newTrimFromEnd = element.trimFromEnd;
+	runTimelineEdit(() =>
+		timelineTracks.update((tracks) => {
+			const track = tracks[indices.rowIndex];
+			const element = track.elements[indices.elementIndex];
+			const newElement: ITimelineElement = { ...element, elementId: generateId() };
+			let newTrimFromStart = element.trimFromStart;
+			let newTrimFromEnd = element.trimFromEnd;
 
-		// convert timeline time to source-media time so both halves keep the correct trim at any speed
-		if (!elementIsAnImage(element)) {
-			const speed = getTimelineElementSpeed(element);
-			newTrimFromStart = element.trimFromStart + Math.round(timeOverElement * speed);
-			newTrimFromEnd =
-				element.trimFromEnd + Math.round((element.duration - timeOverElement) * speed);
-		}
+			// convert timeline time to source-media time so both halves keep the correct trim at any speed
+			if (elementUsesSourceTiming(element)) {
+				const speed = getTimelineElementSpeed(element);
+				newTrimFromStart = element.trimFromStart + Math.round(timeOverElement * speed);
+				newTrimFromEnd =
+					element.trimFromEnd + Math.round((element.duration - timeOverElement) * speed);
+			}
 
-		const leftElement: ITimelineElement = {
-			...element,
-			duration: timeOverElement,
-			trimFromEnd: newTrimFromEnd
-		};
-		const rightElement: ITimelineElement = {
-			...newElement,
-			duration: element.duration - timeOverElement,
-			playbackStartTime: element.playbackStartTime + timeOverElement,
-			trimFromStart: newTrimFromStart
-		};
-		const updatedElements = [...track.elements];
-		updatedElements.splice(indices.elementIndex, 1, leftElement, rightElement);
+			const leftElement: ITimelineElement = {
+				...element,
+				duration: timeOverElement,
+				trimFromEnd: newTrimFromEnd
+			};
+			const rightElement: ITimelineElement = {
+				...newElement,
+				duration: element.duration - timeOverElement,
+				playbackStartTime: element.playbackStartTime + timeOverElement,
+				trimFromStart: newTrimFromStart
+			};
+			const updatedElements = [...track.elements];
+			updatedElements.splice(indices.elementIndex, 1, leftElement, rightElement);
 
-		return tracks.map((currentTrack, index) =>
-			index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
-		);
-	}));
+			return tracks.map((currentTrack, index) =>
+				index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
+			);
+		})
+	);
 	return true;
 }
 
@@ -142,33 +174,35 @@ export function duplicateSelectedTimelineElement(): boolean {
 	}
 
 	let duplicated = false;
-	runTimelineEdit(() => timelineTracks.update((tracks) => {
-		const track = tracks[indices.rowIndex];
-		const elements = track.elements;
-		const selected = elements[indices.elementIndex];
-		const duplicate: ITimelineElement = { ...selected, elementId: generateId() };
+	runTimelineEdit(() =>
+		timelineTracks.update((tracks) => {
+			const track = tracks[indices.rowIndex];
+			const elements = track.elements;
+			const selected = elements[indices.elementIndex];
+			const duplicate: ITimelineElement = { ...selected, elementId: generateId() };
 
-		// search forward from the selection and use the first gap large enough for the duplicate
-		for (let index = indices.elementIndex; index < elements.length; index++) {
-			const current = elements[index];
-			const currentEnd = current.playbackStartTime + current.duration;
-			const nextStart = elements[index + 1]?.playbackStartTime;
+			// search forward from the selection and use the first gap large enough for the duplicate
+			for (let index = indices.elementIndex; index < elements.length; index++) {
+				const current = elements[index];
+				const currentEnd = current.playbackStartTime + current.duration;
+				const nextStart = elements[index + 1]?.playbackStartTime;
 
-			if (nextStart === undefined || nextStart - currentEnd > duplicate.duration) {
-				const duplicatedElement = { ...duplicate, playbackStartTime: currentEnd };
-				duplicated = true;
-				const updatedElements = [...elements];
-				updatedElements.splice(index + 1, 0, duplicatedElement);
-				return tracks.map((currentTrack, trackIndex) =>
-					trackIndex === indices.rowIndex
-						? { ...currentTrack, elements: updatedElements }
-						: currentTrack
-				);
+				if (nextStart === undefined || nextStart - currentEnd > duplicate.duration) {
+					const duplicatedElement = { ...duplicate, playbackStartTime: currentEnd };
+					duplicated = true;
+					const updatedElements = [...elements];
+					updatedElements.splice(index + 1, 0, duplicatedElement);
+					return tracks.map((currentTrack, trackIndex) =>
+						trackIndex === indices.rowIndex
+							? { ...currentTrack, elements: updatedElements }
+							: currentTrack
+					);
+				}
 			}
-		}
 
-		return tracks;
-	}));
+			return tracks;
+		})
+	);
 
 	return duplicated;
 }
@@ -184,37 +218,39 @@ export function nudgeSelectedTimelineElement(direction: HorizontalDirection): bo
 	}
 
 	let changed = false;
-	runTimelineEdit(() => timelineTracks.update((tracks) => {
-		const track = tracks[indices.rowIndex];
-		const element = track.elements[indices.elementIndex];
-		const previous = track.elements[indices.elementIndex - 1];
-		const next = track.elements[indices.elementIndex + 1];
-		const minimumStart = previous ? previous.playbackStartTime + previous.duration : 0;
-		const maximumStart = next
-			? next.playbackStartTime - element.duration
-			: Number.POSITIVE_INFINITY;
-		const offset =
-			direction === 'left' ? -CONSTS.playbackIntervalTimer : CONSTS.playbackIntervalTimer;
-		// clamp partial frame movement flush against the nearest clip boundary
-		const nextStart = Math.min(
-			maximumStart,
-			Math.max(minimumStart, element.playbackStartTime + offset)
-		);
+	runTimelineEdit(() =>
+		timelineTracks.update((tracks) => {
+			const track = tracks[indices.rowIndex];
+			const element = track.elements[indices.elementIndex];
+			const previous = track.elements[indices.elementIndex - 1];
+			const next = track.elements[indices.elementIndex + 1];
+			const minimumStart = previous ? previous.playbackStartTime + previous.duration : 0;
+			const maximumStart = next
+				? next.playbackStartTime - element.duration
+				: Number.POSITIVE_INFINITY;
+			const offset =
+				direction === 'left' ? -CONSTS.playbackIntervalTimer : CONSTS.playbackIntervalTimer;
+			// clamp partial frame movement flush against the nearest clip boundary
+			const nextStart = Math.min(
+				maximumStart,
+				Math.max(minimumStart, element.playbackStartTime + offset)
+			);
 
-		if (nextStart === element.playbackStartTime) {
-			return tracks;
-		}
+			if (nextStart === element.playbackStartTime) {
+				return tracks;
+			}
 
-		changed = true;
-		const updatedElements = track.elements.map((currentElement, index) =>
-			index === indices.elementIndex
-				? { ...currentElement, playbackStartTime: nextStart }
-				: currentElement
-		);
-		return tracks.map((currentTrack, index) =>
-			index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
-		);
-	}));
+			changed = true;
+			const updatedElements = track.elements.map((currentElement, index) =>
+				index === indices.elementIndex
+					? { ...currentElement, playbackStartTime: nextStart }
+					: currentElement
+			);
+			return tracks.map((currentTrack, index) =>
+				index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
+			);
+		})
+	);
 
 	return changed;
 }

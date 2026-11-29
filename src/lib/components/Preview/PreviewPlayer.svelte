@@ -3,9 +3,11 @@
 	import type {
 		IAudioTimelineElementSettings,
 		IImageTimelineElementSettings,
+		ITextTimelineElement,
 		IVideoTimelineElementSettings
 	} from '$lib/interfaces/Timeline';
 	import type { IPlayerElement, IPlayerElementsMap } from '$lib/interfaces/Player';
+	import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 	import type { ITimelineTrack } from '$lib/interfaces/Timeline';
 	import {
 		getCurrentMediaTime,
@@ -22,9 +24,11 @@
 		getMediaTransformLayout,
 		type MediaTransformLayout
 	} from '$lib/utils/media-transform.utils';
+	import TextOverlay from './TextOverlay.svelte';
 	import {
 		availableMedia,
 		currentPlaybackTime,
+		maxPlaybackTime,
 		previewAspectRatio,
 		previewPlaying,
 		timelineTracks,
@@ -35,8 +39,14 @@
 	let previewPlayerRef: HTMLDivElement;
 	let fullWidth = true;
 	let audioContext: AudioContext | undefined;
+	type PreviewTimelineElement = IPlayerElement | ITextTimelineElement;
 
 	$: timelineElements = flattenTimelineTracks($timelineTracks);
+
+	$: previewTime =
+		$currentPlaybackTime === $maxPlaybackTime && $maxPlaybackTime > 0
+			? $currentPlaybackTime - 0.001
+			: $currentPlaybackTime;
 
 	// map to hold references to each player element and its properties using its elementId as a key
 	let playerElementsMap: IPlayerElementsMap = {};
@@ -209,16 +219,17 @@
 	}
 
 	// create a flattened array of timeline elements from a given array of tracks
-	function flattenTimelineTracks(arr: ITimelineTrack[]): IPlayerElement[] {
+	function flattenTimelineTracks(arr: ITimelineTrack[]): PreviewTimelineElement[] {
 		// go through each track, return the flattened elements array and flatten the end result after all tracks have been iterated through so we end up with a flat array of all elements in all tracks
 		const flatArr = arr.flatMap((track) =>
-			track.elements.flatMap((el) => {
-				// lookup media from availableMedia array in store using mediaId and get src property
-				const foundEl = $availableMedia.find((media) => media.mediaId === el.mediaId);
-				if (!foundEl) {
+			track.elements.map((el) => {
+				if (el.type === TEXT_ELEMENT_TYPE) {
 					return el;
 				}
-				const playerEl = { src: foundEl.src, ...el } as IPlayerElement;
+
+				// lookup media from availableMedia array in store using mediaId and get src property
+				const foundEl = $availableMedia.find((media) => media.mediaId === el.mediaId);
+				const playerEl: IPlayerElement = foundEl ? { src: foundEl.src, ...el } : el;
 
 				// if key with matching element id exists, add the media properties to the value
 				playerElementsMap[playerEl.elementId] = {
@@ -233,11 +244,13 @@
 		return flatArr.length > 0 ? flatArr : [];
 	}
 
+	function isTimelineElementVisible(time: number, element: PreviewTimelineElement): boolean {
+		return time >= element.playbackStartTime && time < element.playbackStartTime + element.duration;
+	}
+
 	// calculate if given element should be displayed or not by checking if the current playback time is within the element time on the timeline
 	function displayMediaElement(time: number, el: IPlayerElement) {
-		return time - el.playbackStartTime >= 0 && time - el.playbackStartTime <= el.duration
-			? 'unset'
-			: 'none';
+		return isTimelineElementVisible(time, el) ? 'unset' : 'none';
 	}
 
 	function displayVisualElement(time: number, element: IPlayerElement): string {
@@ -296,14 +309,18 @@
 	"
 	bind:this={previewPlayerRef}
 >
-	<!-- for each element in the timeline show either a video, audio or image element -->
+	<!-- for each element in the timeline show either text, video, audio or image -->
 	{#each timelineElements as element, i (element.elementId)}
-		{#if element.type === MediaType.Video}
+		{#if element.type === TEXT_ELEMENT_TYPE}
+			{#if isTimelineElementVisible(previewTime, element)}
+				<TextOverlay {element} zIndex={timelineElements.length - i}></TextOverlay>
+			{/if}
+		{:else if element.type === MediaType.Video}
 			{@const layout = getVisualLayout(element)}
 			<div
 				class="absolute top-0 left-0 w-full h-full pointer-events-none items-center justify-center"
 				style="
-					display: {displayVisualElement($currentPlaybackTime, element)};
+					display: {displayVisualElement(previewTime, element)};
 					z-index:{timelineElements.length - i};
 				"
 			>
@@ -331,7 +348,7 @@
 				preload="auto"
 				class="absolute top-0 left-0 w-full h-full pointer-events-none"
 				style="
-					display: {displayMediaElement($currentPlaybackTime, element)}; 
+					display: {displayMediaElement(previewTime, element)}; 
 					z-index:{timelineElements.length - i};
 				"
 				src={element.src}
@@ -342,7 +359,7 @@
 			<div
 				class="absolute top-0 left-0 w-full h-full pointer-events-none items-center justify-center"
 				style="
-					display: {displayVisualElement($currentPlaybackTime, element)};
+					display: {displayVisualElement(previewTime, element)};
 					z-index:{timelineElements.length - i};
 				"
 			>

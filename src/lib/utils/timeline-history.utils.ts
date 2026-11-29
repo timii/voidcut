@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
 import type { ISelectedElement, ITimelineElement, ITimelineTrack } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import { selectedElement, timelineTracks } from '../../stores/store';
 import { createHistory, type HistoryAdapter } from './history.utils';
 
@@ -53,15 +54,23 @@ function timelineTracksEqual(left: ITimelineTrack[], right: ITimelineTrack[]): b
 }
 
 function timelineElementsEqual(left: ITimelineElement, right: ITimelineElement): boolean {
+	if (left.type !== right.type) {
+		return false;
+	}
+
+	const sourceFieldsEqual =
+		left.type === TEXT_ELEMENT_TYPE || right.type === TEXT_ELEMENT_TYPE
+			? left.type === right.type
+			: left.mediaId === right.mediaId &&
+			  left.mediaName === right.mediaName &&
+			  left.mediaImage === right.mediaImage &&
+			  left.timelineImage === right.timelineImage &&
+			  arrayEqual(left.timelineFrames, right.timelineFrames);
+
 	return (
 		left === right ||
 		(left.elementId === right.elementId &&
-			left.mediaId === right.mediaId &&
-			left.mediaName === right.mediaName &&
-			left.mediaImage === right.mediaImage &&
-			left.timelineImage === right.timelineImage &&
-			arrayEqual(left.timelineFrames, right.timelineFrames) &&
-			left.type === right.type &&
+			sourceFieldsEqual &&
 			left.duration === right.duration &&
 			left.maxDuration === right.maxDuration &&
 			left.playbackStartTime === right.playbackStartTime &&

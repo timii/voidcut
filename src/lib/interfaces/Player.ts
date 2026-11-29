@@ -1,8 +1,8 @@
-import type { ITimelineElement } from './Timeline';
+import type { IMediaTimelineElement } from './Timeline';
 
-export interface IPlayerElement extends ITimelineElement {
+export type IPlayerElement = IMediaTimelineElement & {
 	src?: string;
-}
+};
 
 export interface IPlayerElementAudio {
 	gainNode: GainNode;

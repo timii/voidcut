@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { handleFileUpload } from '$lib/utils/file.utils';
 	import { isDraggedElementFromMediaPool } from '$lib/utils/utils';
-	import { availableMedia, selectedElement } from '../../../stores/store';
+	import { addTextTimelineElement } from '$lib/utils/timeline-actions.utils';
+	import { availableMedia, previewPlaying, selectedElement } from '../../../stores/store';
+	import Button from '../shared/Button.svelte';
 	import MediaPoolElement from './MediaPoolElement.svelte';
 	import MediaUpload from './MediaUpload.svelte';
 	import TimelineElementSettings from './TimelineElementSettings.svelte';
@@ -47,7 +49,7 @@
 	<TimelineElementSettings></TimelineElementSettings>
 {:else}
 	<div
-		class="h-full mediapool-container bg-background-highlight rounded-r-xl p-4 relative"
+		class="h-full mediapool-container bg-background-highlight rounded-r-xl p-4 relative flex flex-col gap-4"
 		on:drop={onDropFile}
 		on:dragleave={onHoverLeave}
 		on:dragenter={onHoverFile}
@@ -59,9 +61,14 @@
 			style="opacity: {hoverFile ? '1' : '0'};"
 		></div>
 
+		<div class="flex justify-end z-10">
+			<Button text="Add Text" onClickCallback={addTextTimelineElement} disabled={$previewPlaying}
+			></Button>
+		</div>
+
 		{#if $availableMedia && $availableMedia.length !== 0}
 			<div
-				class="flex flex-row flex-wrap content-start h-full gap-4 overflow-y-auto mediapool z-10"
+				class="flex flex-row flex-wrap content-start flex-1 min-h-0 gap-4 overflow-y-auto mediapool z-10"
 			>
 				{#each $availableMedia as media (media.mediaId)}
 					<MediaPoolElement file={media}></MediaPoolElement>
@@ -69,7 +76,9 @@
 			</div>
 		{:else}
 			<!-- No media added yet -->
-			<MediaUpload></MediaUpload>
+			<div class="flex-1 min-h-0">
+				<MediaUpload></MediaUpload>
+			</div>
 		{/if}
 	</div>
 {/if}

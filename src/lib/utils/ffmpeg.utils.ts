@@ -24,7 +24,8 @@ import {
 	type IExportSettings,
 	type OutputMap,
 	OutputMapKey,
-	type IFfmpegElement
+	type IFfmpegElement,
+	type IFfmpegMediaElement
 } from '$lib/interfaces/Ffmpeg';
 import { adjustingInterval } from './adjusting-interval';
 import { CONSTS } from './consts';
@@ -32,8 +33,11 @@ import { MediaType } from '$lib/interfaces/Media';
 import type {
 	IAudioTimelineElementSettings,
 	IImageTimelineElementSettings,
+	IMediaTimelineElement,
+	ITextTimelineElement,
 	IVideoTimelineElementSettings
 } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import { convertDataUrlToUIntArray, convertFileToDataUrl } from './file.utils';
 import { msToS } from './time.utils';
 import {
@@ -49,8 +53,15 @@ import {
 	normalizeTimelineElementSettings
 } from './timeline-settings.utils';
 import { getMediaVisualFilters } from './media-transform.utils';
+import {
+	browserTextRasterDependencies,
+	createFfmpegInputFileName,
+	prepareTextFfmpegElementsForFormat,
+	withGeneratedTextFiles
+} from './ffmpeg-text.utils';
 
 let ffmpeg: FFmpeg;
+let workerReady: Promise<boolean>;
 let elapsedTimeInterval: {
 	start: () => void;
 	stop: () => void;
@@ -60,7 +71,9 @@ let elapsedTimeInterval: {
 // initialize FFmpeg, setup logging and load necessary packages
 export async function initializeFfmpeg() {
 	// create a new ffmpeg instance
-	ffmpeg = new FFmpeg();
+	const worker = new FFmpeg();
+	ffmpeg = worker;
+	ffmpegLoaded.set(false);
 
 	// listen to log events and print them into the console
 	ffmpeg.on('log', ({ type, message }) => {
@@ -68,7 +81,8 @@ export async function initializeFfmpeg() {
 	});
 
 	// listen to progress events and print them into the console
-	ffmpeg.on('progress', ({ progress, time }) => {
+	worker.on('progress', ({ progress, time }) => {
+		if (worker !== ffmpeg) return;
 		const progressPercent = progress * 100;
 		const progressRounded = Math.round(progressPercent);
 		const timeInS = time / 1000000;
@@ -87,11 +101,13 @@ export async function initializeFfmpeg() {
 	// load ffmpeg-core inside web worker
 	// it is required to call this method first as it initializes WebAssembly and other essential variables
 	const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
-	await ffmpeg.load({
+	workerReady = worker.load({
 		coreURL: `${baseURL}/ffmpeg-core.js`,
 		wasmURL: `${baseURL}/ffmpeg-core.wasm`
 	});
 
+	await workerReady;
+	if (ffmpeg !== worker) return;
 	ffmpegLoaded.set(true);
 	debugLog('[FFMPEG] Ffmpeg core packages loaded');
 }
@@ -99,7 +115,8 @@ export async function initializeFfmpeg() {
 // #region entry point
 // entry point when starting export
 export async function callFfmpeg(settings: IExportSettings) {
-	// start timer for elapsed time calculation
+	if (get(exportState) === ExportState.PROCESSING) return;
+	const worker = ffmpeg;
 	startTimer();
 
 	const fileName = getExportFileName(settings);
@@ -112,10 +129,14 @@ export async function callFfmpeg(settings: IExportSettings) {
 
 	try {
 		// map timeline elements so they include all necessary information and can be used in ffmpeg
-		const mediaData = mapTimelineElements();
+		await workerReady;
+		if (worker !== ffmpeg) return;
+		const mediaData = await mapTimelineElements(settings);
+		if (worker !== ffmpeg) return;
 
 		// create blank video with only black screen
-		const blankVideoReturn = await createBlankVideo(settings);
+		const blankVideoReturn = await createBlankVideo(worker, settings);
+		if (worker !== ffmpeg) return;
 
 		// handle error cases when executing ffmpeg and stop execution
 		if (blankVideoReturn !== 0) {
@@ -127,21 +148,31 @@ export async function callFfmpeg(settings: IExportSettings) {
 		// map elements into ffmpeg flags and parameters
 		const flags = createFfmpegFlags(mediaData, settings, fileName);
 
-		// write necessary elements into ffmpeg.wasm filesystem
-		await writeFilesToFfmpeg(mediaData);
+		const outputData = await withGeneratedTextFiles(
+			mediaData,
+			{
+				writeFile: (name, data) => worker.writeFile(name, data),
+				deleteFile: (name) => worker.deleteFile(name),
+				logCleanupError: debugLog
+			},
+			async () => {
+				// source files keep their existing lifecycle in the virtual filesystem
+				await writeFilesToFfmpeg(worker, mediaData);
+				const execReturn = await worker.exec(flags);
+				if (execReturn !== 0) {
+					return undefined;
+				}
 
-		// execute ffmpeg with the created flags
-		const execReturn = await ffmpeg.exec(flags);
+				return (await worker.readFile(fileName)) as Uint8Array;
+			}
+		);
 
-		// handle error cases when executing ffmpeg and stop execution
-		if (execReturn !== 0) {
+		if (worker !== ffmpeg) return;
+		if (outputData === undefined) {
 			stopTimer();
 			exportState.set(ExportState.FAILED);
 			return;
 		}
-
-		// read output file from ffmpeg.wasm
-		const outputData = (await ffmpeg.readFile(fileName)) as Uint8Array;
 
 		// stop the interval before rendering the complete state so elapsed time cannot keep ticking
 		stopTimer();
@@ -155,6 +186,7 @@ export async function callFfmpeg(settings: IExportSettings) {
 		processedFile.set(outputData);
 		debugLog(`[FFMPEG] writing processed file into store successful`);
 	} catch (error) {
+		if (worker !== ffmpeg) return;
 		stopTimer();
 		exportState.set(ExportState.FAILED);
 		debugLog(`[FFMPEG] export failed: ${error}`);
@@ -163,42 +195,61 @@ export async function callFfmpeg(settings: IExportSettings) {
 
 // #region mapping timeline
 // get and map timeline elements and prepare them so they can be used in ffmpeg
-function mapTimelineElements(): IFfmpegElement[] {
+async function mapTimelineElements(settings: IExportSettings): Promise<IFfmpegElement[]> {
 	// get all timeline elements and their properties
-	const timelineElements = get(timelineTracks).flatMap((track) => track.elements);
+	const timelineElements = get(timelineTracks)
+		.flatMap((track) => track.elements)
+		.filter(
+			(element) => settings.format !== ExportFormat.MP3 || element.type !== TEXT_ELEMENT_TYPE
+		);
+	const [frameWidth, frameHeight] = getAspectRatioInPx(settings).split('x').map(Number);
+	const textElements = timelineElements.filter(
+		(element): element is ITextTimelineElement => element.type === TEXT_ELEMENT_TYPE
+	);
+	const preparedText = await prepareTextFfmpegElementsForFormat(
+		textElements,
+		settings.format,
+		frameWidth,
+		frameHeight,
+		{ ...browserTextRasterDependencies, logFontLoadError: debugLog }
+	);
+	let textIndex = 0;
 
-	const mediaData = timelineElements.map((el) => {
-		// map each timeline element to a media element in the pool to get the source dataUrl
-		const mediaEl = get(availableMedia).find((media) => media.mediaId === el.mediaId)!;
+	return timelineElements.map((timelineElement) => {
+		if (timelineElement.type === TEXT_ELEMENT_TYPE) {
+			return preparedText[textIndex++];
+		}
 
-		// map media element and convert their source data url into UInt8Array that
-		// can be used in ffmpeg
-		const splitFilename = mediaEl.name.split('.');
-		const fileType = splitFilename && splitFilename.length > 1 ? splitFilename.pop()! : '';
-		return { uIntArr: convertDataUrlToUIntArray(mediaEl.src), fileType };
+		return mapMediaTimelineElement(timelineElement);
 	});
+}
 
-	// map the media data and timeline element togehter so it can be used in ffmpeg
-	const mappedElements: IFfmpegElement[] = mediaData.map((data, i) => {
-		const timelineElement = timelineElements[i];
-		return {
-			mediaData: data.uIntArr,
-			duration: timelineElement.duration,
-			offset: timelineElement.playbackStartTime,
-			mediaType: timelineElement.type,
-			fileExtension: data.fileType,
-			fileName: timelineElement.mediaName.replace(`.${data.fileType}`, ''),
-			trimFromStart: timelineElement.trimFromStart,
-			trimFromEnd: timelineElement.trimFromEnd,
-			settings: normalizeTimelineElementSettings(timelineElement)
-		};
-	});
+function mapMediaTimelineElement(timelineElement: IMediaTimelineElement): IFfmpegMediaElement {
+	const mediaElement = get(availableMedia).find(
+		(media) => media.mediaId === timelineElement.mediaId
+	);
+	if (!mediaElement) {
+		throw new Error(`Could not find source media ${timelineElement.mediaId}`);
+	}
 
-	return mappedElements;
+	const splitFilename = mediaElement.name.split('.');
+	const fileExtension = splitFilename.length > 1 ? splitFilename.pop() ?? '' : '';
+	return {
+		kind: 'media',
+		mediaData: convertDataUrlToUIntArray(mediaElement.src),
+		duration: timelineElement.duration,
+		offset: timelineElement.playbackStartTime,
+		mediaType: timelineElement.type,
+		fileExtension,
+		fileName: timelineElement.mediaName.replace(`.${fileExtension}`, ''),
+		trimFromStart: timelineElement.trimFromStart,
+		trimFromEnd: timelineElement.trimFromEnd,
+		settings: normalizeTimelineElementSettings(timelineElement)
+	};
 }
 
 // #region blank
-async function createBlankVideo(settings: IExportSettings) {
+async function createBlankVideo(worker: FFmpeg, settings: IExportSettings) {
 	// get the latest point of any element for the blank video length
 	const maxLengthInS = get(maxPlaybackTime) / 1000;
 
@@ -223,15 +274,13 @@ async function createBlankVideo(settings: IExportSettings) {
 	);
 
 	// execute the blank video creation command and wait until its done
-	const execReturn = await ffmpeg.exec(flags);
-
-	return execReturn;
+	return worker.exec(flags);
 }
 
 // #region flags
 // use the mapped timeline elements to dynamically create the necessary
 // ffmpeg flags and parameters
-function createFfmpegFlags(
+export function createFfmpegFlags(
 	mediaData: IFfmpegElement[],
 	settings: IExportSettings,
 	fileName: string
@@ -383,7 +432,7 @@ function appendOutputFlags(
 }
 
 // #region flag helpers
-function getExportSourceDurationInMs(element: IFfmpegElement): number {
+function getExportSourceDurationInMs(element: IFfmpegMediaElement): number {
 	if (element.mediaType === MediaType.Image) {
 		return element.duration;
 	}
@@ -392,7 +441,7 @@ function getExportSourceDurationInMs(element: IFfmpegElement): number {
 	return Math.round(element.duration * getFfmpegElementSpeed(element));
 }
 
-function getFfmpegElementSpeed(element: IFfmpegElement): number {
+function getFfmpegElementSpeed(element: IFfmpegMediaElement): number {
 	if (element.mediaType === MediaType.Image) {
 		return 1;
 	}
@@ -412,7 +461,7 @@ function getFfmpegElementSpeed(element: IFfmpegElement): number {
 	});
 }
 
-function getAudioFilterChain(element: IFfmpegElement): string {
+function getAudioFilterChain(element: IFfmpegMediaElement): string {
 	if (element.mediaType === MediaType.Image) {
 		return '';
 	}
@@ -466,7 +515,7 @@ function updateElementVideos(
 		const curEl = mediaData[i];
 
 		// if current element is an audio element, skip current iteration since there is no video stream to offset or trim
-		if (curEl.mediaType === MediaType.Audio) {
+		if (curEl.kind === 'media' && curEl.mediaType === MediaType.Audio) {
 			// get the previous array
 			const prevMapValue = outputMap.get(OutputMapKey.TRIM) ?? '';
 			// add 'null' into map value so the overlay later knows to skip it
@@ -475,22 +524,31 @@ function updateElementVideos(
 		}
 
 		// get all necessary properties and convert them to seconds with two digits after the dot
-		const offsetInS = +msToS(curEl.offset).toFixed(2);
-		const durationInS = +msToS(getExportSourceDurationInMs(curEl)).toFixed(2);
-		const trimFromStart = +msToS(curEl.trimFromStart).toFixed(2);
-		const speed = getFfmpegElementSpeed(curEl);
+		const offsetInS = msToS(curEl.offset);
+		const durationInS = msToS(
+			curEl.kind === 'text' ? curEl.duration : getExportSourceDurationInMs(curEl)
+		);
+		const trimFromStart = curEl.kind === 'text' ? 0 : +msToS(curEl.trimFromStart).toFixed(2);
+		const speed = curEl.kind === 'text' ? 1 : getFfmpegElementSpeed(curEl);
 
 		// decrement indeces
 		const inputIndex = i + 1;
 		const outputName = `trim${inputIndex}`;
-		const settings = curEl.settings as
-			| IVideoTimelineElementSettings
-			| IImageTimelineElementSettings;
-		const visualFilters = getMediaVisualFilters(settings, outputResolution);
+		const visualFilters =
+			curEl.kind === 'text'
+				? []
+				: getMediaVisualFilters(
+						curEl.settings as IVideoTimelineElementSettings | IImageTimelineElementSettings,
+						outputResolution
+				  );
 		const visualFilterChain = visualFilters.length > 0 ? `,${visualFilters.join(',')}` : '';
+		const timestampExpression =
+			curEl.kind === 'text'
+				? `PTS-STARTPTS+${offsetInS}/TB`
+				: `(PTS-STARTPTS)/${speed}+${offsetInS}/TB`;
 
 		// build the filter string for current element by appending it to the previous element(s)
-		trimString += `[${inputIndex}:v]trim=start=${trimFromStart}:duration=${durationInS},setpts=(PTS-STARTPTS)/${speed}+${offsetInS}/TB${visualFilterChain}[${outputName}];`;
+		trimString += `[${inputIndex}:v]trim=start=${trimFromStart}:duration=${durationInS},setpts=${timestampExpression}${visualFilterChain}[${outputName}];`;
 
 		// get the previous array
 		const prevMapValue = outputMap.get(OutputMapKey.TRIM) ?? '';
@@ -548,11 +606,13 @@ function overlayElements(mediaData: IFfmpegElement[], outputMap: OutputMap): str
 		outputName = `ovrl${i}`;
 
 		// get all necessary properties and convert them to seconds with two digits after the dot
-		const startInS = +msToS(curEl.offset).toFixed(2);
-		const endInS = +msToS(curEl.offset + curEl.duration).toFixed(2);
+		const startInS = msToS(curEl.offset);
+		const endInS = msToS(curEl.offset + curEl.duration);
 
 		// build string with times for when to show the overlay for each element and center element on the x and y axis
-		overlayString += `[${outputToOverlayOn}][${nextElement}]overlay=(W-w)/2:(H-h)/2:enable='between(t,${startInS},${endInS})'[${outputName}];`;
+		const position =
+			curEl.kind === 'text' ? `${curEl.overlayX}:${curEl.overlayY}` : '(W-w)/2:(H-h)/2';
+		overlayString += `[${outputToOverlayOn}][${nextElement}]overlay=${position}:enable='gte(t,${startInS})*lt(t,${endInS})'[${outputName}];`;
 	}
 
 	// add the output name of the last overlay to the map
@@ -574,7 +634,7 @@ function updateElementAudios(mediaData: IFfmpegElement[], outputMap: OutputMap):
 		const curEl = mediaData[i];
 
 		// if current element is an image, skip current iteration since there is no audio stream to offset or trim
-		if (curEl.mediaType === MediaType.Image) {
+		if (curEl.kind === 'text' || curEl.mediaType === MediaType.Image) {
 			continue;
 		}
 
@@ -621,18 +681,21 @@ function mixAudioStreams(outputMap: OutputMap): string {
 
 // #region write files
 // write given video data into ffmpeg.wasm filesystem
-async function writeFilesToFfmpeg(mediaData: IFfmpegElement[]) {
+async function writeFilesToFfmpeg(worker: FFmpeg, mediaData: IFfmpegElement[]) {
 	for (const [i, el] of mediaData.entries()) {
+		if (el.kind === 'text') {
+			continue;
+		}
 		const fileName = createFileName(i + 1, el);
 
-		await ffmpeg.writeFile(fileName, el.mediaData);
+		await worker.writeFile(fileName, el.mediaData);
 	}
 }
 
 // #region create file name
 // create a ffmpeg input file name string using the given index, media name and file extension
 function createFileName(index: number, mediaElement: IFfmpegElement) {
-	return `${mediaElement.fileName}_${index}.${mediaElement.fileExtension}`;
+	return createFfmpegInputFileName(index, mediaElement);
 }
 
 // #region download output
@@ -655,6 +718,7 @@ export function downloadOutput() {
 // clean up everything and reset store variables
 export async function terminateFfmpegExecution() {
 	// terminate all api calls and web worker
+	stopTimer();
 	ffmpeg.terminate();
 
 	// reset store values

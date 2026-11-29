@@ -1,6 +1,10 @@
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ITimelineTrack } from '$lib/interfaces/Timeline';
+import {
+	TEXT_ELEMENT_TYPE,
+	type ITextTimelineElement,
+	type ITimelineTrack
+} from '$lib/interfaces/Timeline';
 import { selectedElement, timelineTracks } from '../../../stores/store';
 import { timelineHistory } from '../timeline-history.utils';
 
@@ -45,5 +49,49 @@ describe('timelineHistory', () => {
 		timelineHistory.run(() => timelineTracks.set([{ trackId: 'same', elements: [] }]));
 
 		expect(timelineHistory.undo()).toBe(false);
+	});
+
+	it('records text setting changes and restores the full text element', () => {
+		const text: ITextTimelineElement = {
+			elementId: 'text-1',
+			type: TEXT_ELEMENT_TYPE,
+			duration: 3000,
+			maxDuration: undefined,
+			playbackStartTime: 500,
+			trimFromStart: 0,
+			trimFromEnd: 0,
+			settings: {
+				text: 'Before',
+				fontSize: 64,
+				fontWeight: 500,
+				lineHeight: 1.2,
+				letterSpacing: 0,
+				textAlign: 'center',
+				underline: false,
+				italic: false,
+				textCase: 'normal',
+				textColor: '#ffffff',
+				backgroundColor: null,
+				borderRadius: 0,
+				opacity: 1,
+				x: 0.25,
+				y: 0.4,
+				width: 0.5,
+				height: 0.2
+			}
+		};
+		timelineTracks.set([{ trackId: 'text-track', elements: [text] }]);
+
+		timelineHistory.run(() => {
+			timelineTracks.set([
+				{
+					trackId: 'text-track',
+					elements: [{ ...text, settings: { ...text.settings, text: 'After' } }]
+				}
+			]);
+		});
+
+		expect(timelineHistory.undo()).toBe(true);
+		expect(get(timelineTracks)).toEqual([{ trackId: 'text-track', elements: [text] }]);
 	});
 });

@@ -1,17 +1,30 @@
 import type { MediaType } from './Media';
-import type { TimelineElementSettings } from './Timeline';
+import type { MediaTimelineElementSettings } from './Timeline';
 
-export interface IFfmpegElement {
+interface IFfmpegElementBase {
 	mediaData: Uint8Array; // media data as an UInt8Array
 	duration: number; // duration in ms
 	offset: number; // offset in ms
-	mediaType: MediaType; // type of media
 	fileExtension: string; // file extension
 	fileName: string; // file name
+}
+
+export interface IFfmpegMediaElement extends IFfmpegElementBase {
+	kind: 'media';
+	mediaType: MediaType; // type of media
 	trimFromStart: number; // how much is trimmed from the start in milliseconds
 	trimFromEnd: number; // how much is trimmed from the end in milliseconds
-	settings: TimelineElementSettings; // settings applied to this element in preview and export
+	settings: MediaTimelineElementSettings; // settings applied to this element in preview and export
 }
+
+export interface IFfmpegTextElement extends IFfmpegElementBase {
+	kind: 'text';
+	fileExtension: 'png';
+	overlayX: number;
+	overlayY: number;
+}
+
+export type IFfmpegElement = IFfmpegMediaElement | IFfmpegTextElement;
 
 export type OutputMap = Map<OutputMapKey, string[]>;
 
