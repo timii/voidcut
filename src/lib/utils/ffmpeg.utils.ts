@@ -333,7 +333,12 @@ export function createFfmpegFlags(
 	if (needsVideo) {
 		// 1.1 trim element videos and shift their timeline forward accordingly so that they appear at the correct times
 		const outputResolution = getAspectRatioInPx(settings);
-		const updateVideosString = updateElementVideos(mediaData, outputMap, outputResolution);
+		const updateVideosString = updateElementVideos(
+			mediaData,
+			outputMap,
+			outputResolution,
+			settings.format === ExportFormat.PNG ? pngFrameTime() : undefined
+		);
 		filterComplexString += updateVideosString;
 
 		// 1.2 reset the blank video’s (background video) timestamp to the start
@@ -417,7 +422,15 @@ function appendOutputFlags(
 			break;
 		case ExportFormat.PNG:
 			// png export captures the composed timeline frame at the current playhead position
-			flags.push('-ss', pngFrameTime(), '-map', `[${videoStream}]`, '-frames:v', '1', fileName);
+			flags.push(
+				'-ss',
+				pngFrameTime().toFixed(6),
+				'-map',
+				`[${videoStream}]`,
+				'-frames:v',
+				'1',
+				fileName
+			);
 			break;
 		case ExportFormat.MP3:
 			flags.push('-map', `[${audioStream}]`, '-b:a', getMp3Bitrate(settings.compression), fileName);
@@ -448,7 +461,7 @@ function pngFrameCount(durationMs: number) {
 function pngFrameTime() {
 	const lastFrame = pngFrameCount(get(maxPlaybackTime)) - 1;
 	const currentFrame = Math.floor((get(currentPlaybackTime) * exportFrameRate) / 1000);
-	return (Math.min(currentFrame, lastFrame) / exportFrameRate).toFixed(6);
+	return Math.min(currentFrame, lastFrame) / exportFrameRate;
 }
 
 function getExportSourceDurationInMs(element: IFfmpegMediaElement): number {
@@ -521,7 +534,8 @@ function getAudioFilterChain(element: IFfmpegMediaElement): string {
 function updateElementVideos(
 	mediaData: IFfmpegElement[],
 	outputMap: OutputMap,
-	outputResolution: string
+	outputResolution: string,
+	sampleTime?: number
 ): string {
 	const streams: string[] = [];
 	let trimString = '';
@@ -541,7 +555,8 @@ function updateElementVideos(
 			continue;
 		}
 
-		const offsetInS = msToS(curEl.offset);
+		// a clip starting inside the sampled frame must supply its first image at the cut
+		const offsetInS = Math.min(msToS(curEl.offset), sampleTime ?? Infinity);
 		const durationInS = msToS(getExportSourceDurationInMs(curEl));
 		const trimFromStart = +msToS(curEl.trimFromStart).toFixed(2);
 		const speed = getFfmpegElementSpeed(curEl);
@@ -617,7 +632,7 @@ function overlayElements(
 		const position =
 			curEl.kind === 'text' ? `${curEl.overlayX}:${curEl.overlayY}` : '(W-w)/2:(H-h)/2';
 		let enable = `gte(t,${startInS})*lt(t,${endInS})`;
-		if (curEl.kind === 'text' && format === ExportFormat.PNG) {
+		if (format === ExportFormat.PNG) {
 			// a still uses the editor's exact playhead even when the video frame starts earlier
 			const time = get(currentPlaybackTime);
 			const end = curEl.offset + curEl.duration;

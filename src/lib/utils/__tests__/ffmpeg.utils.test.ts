@@ -233,6 +233,33 @@ describe('createFfmpegFlags text inputs', () => {
 		}
 	});
 
+	it.each([image, video])(
+		'switches the background together with the caption at an off-frame cut',
+		(background) => {
+			currentPlaybackTime.set(3007);
+			maxPlaybackTime.set(6000);
+			try {
+				const flags = createFfmpegFlags(
+					[
+						text('caption', 3007, 2993),
+						{ ...background('outgoing'), offset: 0, duration: 3007 },
+						{ ...background('incoming'), offset: 3007, duration: 2993 }
+					],
+					{ ...settings, format: ExportFormat.PNG },
+					'cut.png'
+				);
+				const graph = flags[flags.indexOf('-filter_complex') + 1];
+				expect(graph).toContain("[bg][trim3]overlay=(W-w)/2:(H-h)/2:enable='1'");
+				expect(graph).toContain("[ovrl2][trim2]overlay=(W-w)/2:(H-h)/2:enable='0'");
+				expect(graph).toContain("[ovrl1][trim1]overlay=120:240:enable='1'");
+				expect(graph).toMatch(/\[3:v\][^;]+setpts=\(PTS-STARTPTS\)\/1\+3\/TB/);
+			} finally {
+				currentPlaybackTime.set(0);
+				maxPlaybackTime.set(0);
+			}
+		}
+	);
+
 	it('keeps full input indices while audio filters skip generated text', () => {
 		const flags = createFfmpegFlags(
 			[video('video'), text('caption'), audio('voice')],
