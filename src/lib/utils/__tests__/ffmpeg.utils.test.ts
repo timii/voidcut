@@ -1,3 +1,4 @@
+import { currentPlaybackTime, maxPlaybackTime } from '../../../stores/store';
 import { describe, expect, it, vi } from 'vitest';
 import { ExportFormat, ExportResolution, type IFfmpegElement } from '$lib/interfaces/Ffmpeg';
 import { MediaType } from '$lib/interfaces/Media';
@@ -186,6 +187,27 @@ describe('createFfmpegFlags text inputs', () => {
 		expect(filter).toContain("[bg][trim1]overlay=120:240:enable='gte(t,0.5)*lt(t,1.5)'[ovrl0]");
 		expect(flags).toContain('[ovrl0]');
 		expect(flags).toContain('[outa]');
+	});
+
+	it.each([
+		[6000, 6000, 5.983333],
+		[6001, 6001, 6],
+		[1, 1, 0],
+		[500, 6000, 0.5]
+	])('captures playhead %i in a %i ms timeline', (time, duration, expectedSeconds) => {
+		currentPlaybackTime.set(time);
+		maxPlaybackTime.set(duration);
+		try {
+			const flags = createFfmpegFlags(
+				[text('caption')],
+				{ ...settings, format: ExportFormat.PNG },
+				'frame.png'
+			);
+			expect(Number(flags[flags.indexOf('-ss') + 1])).toBe(expectedSeconds);
+		} finally {
+			currentPlaybackTime.set(0);
+			maxPlaybackTime.set(0);
+		}
 	});
 
 	it('uses the same time enable expression for PNG playhead composition', () => {

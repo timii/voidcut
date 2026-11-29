@@ -60,6 +60,8 @@ import {
 	withGeneratedTextFiles
 } from './ffmpeg-text.utils';
 
+const exportFrameRate = 60;
+
 let ffmpeg: FFmpeg;
 let workerReady: Promise<boolean>;
 let elapsedTimeInterval: {
@@ -120,6 +122,8 @@ export async function callFfmpeg(settings: IExportSettings) {
 	startTimer();
 
 	const fileName = getExportFileName(settings);
+	// each run must produce its own file before it can report success
+	const outputPath = `export-${crypto.randomUUID()}.${settings.format}`;
 	exportSettings.set(settings);
 	outputFileName.set(fileName);
 	exportState.set(ExportState.PROCESSING);
@@ -146,7 +150,7 @@ export async function callFfmpeg(settings: IExportSettings) {
 		}
 
 		// map elements into ffmpeg flags and parameters
-		const flags = createFfmpegFlags(mediaData, settings, fileName);
+		const flags = createFfmpegFlags(mediaData, settings, outputPath);
 
 		const outputData = await withGeneratedTextFiles(
 			mediaData,
@@ -163,7 +167,10 @@ export async function callFfmpeg(settings: IExportSettings) {
 					return undefined;
 				}
 
-				return (await worker.readFile(fileName)) as Uint8Array;
+				const data = await worker.readFile(outputPath);
+				if (!(data instanceof Uint8Array) || !data.length)
+					throw new Error('Export produced no data');
+				return data;
 			}
 		);
 
@@ -190,6 +197,11 @@ export async function callFfmpeg(settings: IExportSettings) {
 		stopTimer();
 		exportState.set(ExportState.FAILED);
 		debugLog(`[FFMPEG] export failed: ${error}`);
+	} finally {
+		if (worker === ffmpeg) {
+			// a failed encode can leave a partial file or no file at all
+			await worker.deleteFile(outputPath).catch(() => false);
+		}
 	}
 }
 
@@ -251,7 +263,11 @@ function mapMediaTimelineElement(timelineElement: IMediaTimelineElement): IFfmpe
 // #region blank
 async function createBlankVideo(worker: FFmpeg, settings: IExportSettings) {
 	// get the latest point of any element for the blank video length
-	const maxLengthInS = get(maxPlaybackTime) / 1000;
+	const durationMs = get(maxPlaybackTime);
+	const maxLengthInS =
+		settings.format === ExportFormat.PNG
+			? pngFrameCount(durationMs) / exportFrameRate
+			: msToS(durationMs);
 
 	// create a "video" with just a black screen and no audio
 	// we will overlay every element on top of this "base" video
@@ -263,7 +279,7 @@ async function createBlankVideo(worker: FFmpeg, settings: IExportSettings) {
 		'-f',
 		'lavfi',
 		'-i',
-		`color=size=${aspectRatio}:rate=60:color=black`,
+		`color=size=${aspectRatio}:rate=${exportFrameRate}:color=black`,
 		'-f',
 		'lavfi',
 		'-i',
@@ -401,15 +417,7 @@ function appendOutputFlags(
 			break;
 		case ExportFormat.PNG:
 			// png export captures the composed timeline frame at the current playhead position
-			flags.push(
-				'-ss',
-				`${msToS(get(currentPlaybackTime)).toFixed(2)}`,
-				'-map',
-				`[${videoStream}]`,
-				'-frames:v',
-				'1',
-				fileName
-			);
+			flags.push('-ss', pngFrameTime(), '-map', `[${videoStream}]`, '-frames:v', '1', fileName);
 			break;
 		case ExportFormat.MP3:
 			flags.push('-map', `[${audioStream}]`, '-b:a', getMp3Bitrate(settings.compression), fileName);
@@ -432,6 +440,17 @@ function appendOutputFlags(
 }
 
 // #region flag helpers
+// a partial final frame can still contain the last caption
+function pngFrameCount(durationMs: number) {
+	return Math.max(1, Math.ceil((durationMs * exportFrameRate) / 1000));
+}
+
+function pngFrameTime() {
+	const lastFrame = pngFrameCount(get(maxPlaybackTime)) - 1;
+	const currentFrame = Math.floor((get(currentPlaybackTime) * exportFrameRate) / 1000);
+	return (Math.min(currentFrame, lastFrame) / exportFrameRate).toFixed(6);
+}
+
 function getExportSourceDurationInMs(element: IFfmpegMediaElement): number {
 	if (element.mediaType === MediaType.Image) {
 		return element.duration;
