@@ -159,7 +159,7 @@ describe('createFfmpegFlags text inputs', () => {
 			'-i',
 			'logo_3.png'
 		]);
-		expect(filter).toContain('[2:v]trim=start=0:duration=1,setpts=PTS-STARTPTS+0.5/TB[trim2]');
+		expect(filter).toContain('[2:v]setpts=PTS-STARTPTS[trim2]');
 		expect(filter).not.toMatch(/\[2:v\][^;]*(crop|scale|hflip|vflip|volume|atempo)/);
 		expect(filter).toContain("overlay=120:240:enable='gte(t,0.5)*lt(t,1.5)'");
 	});
@@ -210,16 +210,27 @@ describe('createFfmpegFlags text inputs', () => {
 		}
 	});
 
-	it('uses the same time enable expression for PNG playhead composition', () => {
-		const flags = createFfmpegFlags(
-			[text('caption', 2000, 1000)],
-			{ ...settings, format: ExportFormat.PNG },
-			'output.png'
-		);
-		const filter = flags[flags.indexOf('-filter_complex') + 1];
-
-		expect(filter).toContain("enable='gte(t,2)*lt(t,3)'");
-		expect(flags).toContain('-frames:v');
+	it.each([
+		[3006, 1, 0],
+		[3007, 0, 1],
+		[6000, 0, 1]
+	])('selects PNG captions at exact playhead %i', (time, outgoing, incoming) => {
+		currentPlaybackTime.set(time);
+		maxPlaybackTime.set(6000);
+		try {
+			const flags = createFfmpegFlags(
+				[text('outgoing', 0, 3007), text('incoming', 3007, 2993)],
+				{ ...settings, format: ExportFormat.PNG },
+				'frame.png'
+			);
+			const filter = flags[flags.indexOf('-filter_complex') + 1];
+			expect(filter).toContain(`[bg][trim2]overlay=120:240:enable='${incoming}'`);
+			expect(filter).toContain(`[ovrl1][trim1]overlay=120:240:enable='${outgoing}'`);
+			expect(filter).toContain('[2:v]setpts=PTS-STARTPTS[trim2]');
+		} finally {
+			currentPlaybackTime.set(0);
+			maxPlaybackTime.set(0);
+		}
 	});
 
 	it('keeps full input indices while audio filters skip generated text', () => {

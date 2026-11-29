@@ -348,7 +348,7 @@
 				preload="auto"
 				class="absolute top-0 left-0 w-full h-full pointer-events-none"
 				style="
-					display: {displayMediaElement(previewTime, element)}; 
+					display: {displayMediaElement(previewTime, element)};
 					z-index:{timelineElements.length - i};
 				"
 				src={element.src}

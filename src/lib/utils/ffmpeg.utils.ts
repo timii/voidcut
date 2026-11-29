@@ -341,7 +341,7 @@ export function createFfmpegFlags(
 		filterComplexString += resetTimestampString;
 
 		// 1.3 overlay each element starting from the last timeline row
-		const overlayString = overlayElements(mediaData, outputMap);
+		const overlayString = overlayElements(mediaData, outputMap, settings.format);
 		filterComplexString += overlayString;
 
 		finalVideoStream = outputMap.get(OutputMapKey.OVERLAY)![0];
@@ -523,57 +523,38 @@ function updateElementVideos(
 	outputMap: OutputMap,
 	outputResolution: string
 ): string {
-	// create a "trim" key with an empty array that will keep track of the output variable names to be used later
-	outputMap.set(OutputMapKey.TRIM, []);
-
+	const streams: string[] = [];
 	let trimString = '';
-
-	// loop through all elements beginning from the last and ending with the first element
 	for (let i = mediaData.length - 1; i >= 0; i--) {
-		// get current element
 		const curEl = mediaData[i];
-
-		// if current element is an audio element, skip current iteration since there is no video stream to offset or trim
 		if (curEl.kind === 'media' && curEl.mediaType === MediaType.Audio) {
-			// get the previous array
-			const prevMapValue = outputMap.get(OutputMapKey.TRIM) ?? '';
-			// add 'null' into map value so the overlay later knows to skip it
-			outputMap.set(OutputMapKey.TRIM, [...prevMapValue, 'null']);
+			streams.push('null');
 			continue;
 		}
 
-		// get all necessary properties and convert them to seconds with two digits after the dot
-		const offsetInS = msToS(curEl.offset);
-		const durationInS = msToS(
-			curEl.kind === 'text' ? curEl.duration : getExportSourceDurationInMs(curEl)
-		);
-		const trimFromStart = curEl.kind === 'text' ? 0 : +msToS(curEl.trimFromStart).toFixed(2);
-		const speed = curEl.kind === 'text' ? 1 : getFfmpegElementSpeed(curEl);
-
-		// decrement indeces
 		const inputIndex = i + 1;
 		const outputName = `trim${inputIndex}`;
-		const visualFilters =
-			curEl.kind === 'text'
-				? []
-				: getMediaVisualFilters(
-						curEl.settings as IVideoTimelineElementSettings | IImageTimelineElementSettings,
-						outputResolution
-				  );
+		streams.push(outputName);
+		if (curEl.kind === 'text') {
+			// the overlay filter controls when this single raster frame appears
+			trimString += `[${inputIndex}:v]setpts=PTS-STARTPTS[${outputName}];`;
+			continue;
+		}
+
+		const offsetInS = msToS(curEl.offset);
+		const durationInS = msToS(getExportSourceDurationInMs(curEl));
+		const trimFromStart = +msToS(curEl.trimFromStart).toFixed(2);
+		const speed = getFfmpegElementSpeed(curEl);
+		const visualFilters = getMediaVisualFilters(
+			curEl.settings as IVideoTimelineElementSettings | IImageTimelineElementSettings,
+			outputResolution
+		);
 		const visualFilterChain = visualFilters.length > 0 ? `,${visualFilters.join(',')}` : '';
-		const timestampExpression =
-			curEl.kind === 'text'
-				? `PTS-STARTPTS+${offsetInS}/TB`
-				: `(PTS-STARTPTS)/${speed}+${offsetInS}/TB`;
-
-		// build the filter string for current element by appending it to the previous element(s)
+		const timestampExpression = `(PTS-STARTPTS)/${speed}+${offsetInS}/TB`;
 		trimString += `[${inputIndex}:v]trim=start=${trimFromStart}:duration=${durationInS},setpts=${timestampExpression}${visualFilterChain}[${outputName}];`;
-
-		// get the previous array
-		const prevMapValue = outputMap.get(OutputMapKey.TRIM) ?? '';
-		// add the output name of created filter into map value
-		outputMap.set(OutputMapKey.TRIM, [...prevMapValue, outputName]);
 	}
+
+	outputMap.set(OutputMapKey.TRIM, streams);
 
 	return trimString;
 }
@@ -591,7 +572,11 @@ function resetBackgroundVideoTimestamp(outputMap: OutputMap): string {
 }
 
 // handle overlapping elements in the correct order
-function overlayElements(mediaData: IFfmpegElement[], outputMap: OutputMap): string {
+function overlayElements(
+	mediaData: IFfmpegElement[],
+	outputMap: OutputMap,
+	format: ExportFormat
+): string {
 	let overlayString = '';
 
 	// keep track of the output name from the last overlay
@@ -631,7 +616,16 @@ function overlayElements(mediaData: IFfmpegElement[], outputMap: OutputMap): str
 		// build string with times for when to show the overlay for each element and center element on the x and y axis
 		const position =
 			curEl.kind === 'text' ? `${curEl.overlayX}:${curEl.overlayY}` : '(W-w)/2:(H-h)/2';
-		overlayString += `[${outputToOverlayOn}][${nextElement}]overlay=${position}:enable='gte(t,${startInS})*lt(t,${endInS})'[${outputName}];`;
+		let enable = `gte(t,${startInS})*lt(t,${endInS})`;
+		if (curEl.kind === 'text' && format === ExportFormat.PNG) {
+			// a still uses the editor's exact playhead even when the video frame starts earlier
+			const time = get(currentPlaybackTime);
+			const end = curEl.offset + curEl.duration;
+			const visible =
+				time >= curEl.offset && (time < end || (time === end && time === get(maxPlaybackTime)));
+			enable = visible ? '1' : '0';
+		}
+		overlayString += `[${outputToOverlayOn}][${nextElement}]overlay=${position}:enable='${enable}'[${outputName}];`;
 	}
 
 	// add the output name of the last overlay to the map
