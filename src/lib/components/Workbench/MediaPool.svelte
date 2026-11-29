@@ -1,12 +1,9 @@
 <script lang="ts">
 	import { handleFileUpload } from '$lib/utils/file.utils';
 	import { isDraggedElementFromMediaPool } from '$lib/utils/utils';
-	import { addTextTimelineElement } from '$lib/utils/timeline-actions.utils';
-	import { availableMedia, previewPlaying, selectedElement } from '../../../stores/store';
-	import Button from '../shared/Button.svelte';
+	import { availableMedia } from '../../../stores/store';
 	import MediaPoolElement from './MediaPoolElement.svelte';
 	import MediaUpload from './MediaUpload.svelte';
-	import TimelineElementSettings from './TimelineElementSettings.svelte';
 
 	let hoverFile = false;
 
@@ -45,40 +42,31 @@
 	}
 </script>
 
-{#if $selectedElement.elementId}
-	<TimelineElementSettings></TimelineElementSettings>
-{:else}
+<div
+	class="h-full mediapool-container p-4 relative flex flex-col"
+	on:drop={onDropFile}
+	on:dragleave={onHoverLeave}
+	on:dragenter={onHoverFile}
+	on:dragover={onHoverFile}
+	role="none"
+>
 	<div
-		class="h-full mediapool-container bg-background-highlight rounded-r-xl p-4 relative flex flex-col gap-4"
-		on:drop={onDropFile}
-		on:dragleave={onHoverLeave}
-		on:dragenter={onHoverFile}
-		on:dragover={onHoverFile}
-		role="none"
-	>
+		class="absolute rounded outline-dashed outline-hover-outline bg-hover-stipes inset-4"
+		style="opacity: {hoverFile ? '1' : '0'};"
+	></div>
+
+	{#if $availableMedia && $availableMedia.length !== 0}
 		<div
-			class="absolute rounded outline-dashed outline-hover-outline bg-hover-stipes inset-4"
-			style="opacity: {hoverFile ? '1' : '0'};"
-		></div>
-
-		<div class="flex justify-end z-10">
-			<Button text="Add Text" onClickCallback={addTextTimelineElement} disabled={$previewPlaying}
-			></Button>
+			class="flex flex-row flex-wrap content-start flex-1 min-h-0 gap-4 overflow-y-auto mediapool z-10"
+		>
+			{#each $availableMedia as media (media.mediaId)}
+				<MediaPoolElement file={media}></MediaPoolElement>
+			{/each}
 		</div>
-
-		{#if $availableMedia && $availableMedia.length !== 0}
-			<div
-				class="flex flex-row flex-wrap content-start flex-1 min-h-0 gap-4 overflow-y-auto mediapool z-10"
-			>
-				{#each $availableMedia as media (media.mediaId)}
-					<MediaPoolElement file={media}></MediaPoolElement>
-				{/each}
-			</div>
-		{:else}
-			<!-- No media added yet -->
-			<div class="flex-1 min-h-0">
-				<MediaUpload></MediaUpload>
-			</div>
-		{/if}
-	</div>
-{/if}
+	{:else}
+		<!-- No media added yet -->
+		<div class="flex-1 min-h-0 overflow-y-auto">
+			<MediaUpload></MediaUpload>
+		</div>
+	{/if}
+</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { createEventDispatcher } from 'svelte';
 	import { MediaType } from '$lib/interfaces/Media';
 	import type {
 		IAudioTimelineElementSettings,
@@ -36,6 +37,7 @@
 	import { getTimelineTextLabel, replaceTextElementSettings } from '$lib/utils/text-overlay.utils';
 	import TextElementSettings from './TextElementSettings.svelte';
 
+	const dispatch = createEventDispatcher<{ close: undefined }>();
 	let warning = '';
 	let lastSelectedElementId = '';
 	let cropOptionsOpen = false;
@@ -61,10 +63,6 @@
 		}
 
 		return undefined;
-	}
-
-	function deselectElement() {
-		selectedElement.set({ elementId: '', elementType: undefined });
 	}
 
 	function formatMediaType(type: TimelineElementType): string {
@@ -357,7 +355,7 @@
 				</div>
 				<div class="flex gap-2">
 					<button class="action-button" on:click={resetSettings}>Reset</button>
-					<button class="action-button" on:click={deselectElement}>Close</button>
+					<button class="action-button" on:click={() => dispatch('close')}>Close</button>
 				</div>
 			</div>
 

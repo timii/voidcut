@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher, onMount, tick } from 'svelte';
+	import { getPopoverPosition } from '$lib/utils/popover-position.utils';
 
 	export let label: string;
 	export let value: string | null;
@@ -23,6 +24,7 @@
 
 	let open = false;
 	let trigger: HTMLButtonElement;
+	let panel: HTMLDivElement;
 	let draft: string;
 	let invalid = false;
 	let pointerId: number | null = null;
@@ -37,11 +39,49 @@
 		await import('vanilla-colorful/hex-color-picker.js');
 	});
 
-	function toggle() {
-		open = !open;
-		draft = value?.toUpperCase() ?? '';
-		invalid = false;
+	async function beforeToggle(event: Event) {
+		open = (event as ToggleEvent).newState === 'open';
+		if (open) {
+			draft = value?.toUpperCase() ?? '';
+			invalid = false;
+			// measure after the browser moves the panel into the top layer
+			await tick();
+			positionPanel();
+		} else {
+			finishDrag();
+		}
 	}
+
+	function positionPanel() {
+		if (!open || !panel?.isConnected) return;
+		const { left, top } = getPopoverPosition(
+			trigger.getBoundingClientRect(),
+			panel.getBoundingClientRect(),
+			{ width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
+		);
+		panel.style.left = left + 'px';
+		panel.style.top = top + 'px';
+	}
+
+	onMount(() => {
+		const node = panel;
+		node.popover = 'auto';
+		trigger.popoverTargetElement = node;
+
+		// resizing the panel can change its placement when hex validation appears
+		const size = new ResizeObserver(positionPanel);
+		size.observe(node);
+		const visibility = new IntersectionObserver(([entry]) => {
+			if (!entry.isIntersecting && open) node.hidePopover();
+		});
+		visibility.observe(trigger);
+		node.addEventListener('beforetoggle', beforeToggle);
+		return () => {
+			size.disconnect();
+			visibility.disconnect();
+			node.removeEventListener('beforetoggle', beforeToggle);
+		};
+	});
 
 	function pick(color: string | null) {
 		draft = color?.toUpperCase() ?? '';
@@ -89,8 +129,9 @@
 			event.preventDefault();
 			event.stopPropagation();
 			// discard any uncommitted hex input before returning focus
-			toggle();
-			trigger.focus();
+			draft = value?.toUpperCase() ?? '';
+			panel.hidePopover();
+			trigger.focus({ preventScroll: true });
 		}
 	}
 
@@ -102,13 +143,21 @@
 </script>
 
 <svelte:window
+	on:scroll|capture={positionPanel}
+	on:resize={positionPanel}
 	on:pointerup={finishDrag}
 	on:pointercancel={finishDrag}
 	on:blur={() => finishDrag()}
 />
 
 <div role="presentation" on:keydown={handleKey}>
-	<button type="button" class="trigger" aria-expanded={open} on:click={toggle} bind:this={trigger}>
+	<button
+		type="button"
+		class="trigger"
+		aria-expanded={open}
+		aria-haspopup="dialog"
+		bind:this={trigger}
+	>
 		<span>{label}</span>
 		<span class="chip">
 			<span class="swatch" class:empty={value === null} style:background-color={value}></span>
@@ -117,59 +166,57 @@
 		</span>
 	</button>
 
-	{#if open}
-		<div class="panel" role="group" aria-label={label}>
-			<hex-color-picker
-				role="presentation"
-				color={value ?? '#000000'}
-				on:pointerdown={startDrag}
-				on:keydown={handleSpectrumKey}
-				on:color-changed={updateSpectrum}
-			></hex-color-picker>
-			<label class="hex">
-				Hex
-				<input
-					aria-label={label + ' hex'}
-					aria-invalid={invalid}
-					bind:value={draft}
-					placeholder="#000000"
-					spellcheck="false"
-					autocomplete="off"
-					on:input={() => (invalid = false)}
-					on:change={commitHex}
-					on:keydown={(event) => {
-						if (event.key === 'Enter') commitHex();
-					}}
-				/>
-			</label>
-			{#if invalid}
-				<span class="error" role="alert">Enter 3 or 6 hex digits.</span>
+	<div bind:this={panel} class="panel" role="dialog" aria-label={label}>
+		<hex-color-picker
+			role="presentation"
+			color={value ?? '#000000'}
+			on:pointerdown={startDrag}
+			on:keydown={handleSpectrumKey}
+			on:color-changed={updateSpectrum}
+		></hex-color-picker>
+		<label class="hex">
+			Hex
+			<input
+				aria-label={label + ' hex'}
+				aria-invalid={invalid}
+				bind:value={draft}
+				placeholder="#000000"
+				spellcheck="false"
+				autocomplete="off"
+				on:input={() => (invalid = false)}
+				on:change={commitHex}
+				on:keydown={(event) => {
+					if (event.key === 'Enter') commitHex();
+				}}
+			/>
+		</label>
+		{#if invalid}
+			<span class="error" role="alert">Enter 3 or 6 hex digits.</span>
+		{/if}
+		<div class="presets" role="group" aria-label={label + ' presets'}>
+			{#if allowNone}
+				<button
+					type="button"
+					class="swatch empty"
+					aria-label="None"
+					title="None"
+					aria-pressed={value === null}
+					on:click={() => pick(null)}
+				></button>
 			{/if}
-			<div class="presets" role="group" aria-label={label + ' presets'}>
-				{#if allowNone}
-					<button
-						type="button"
-						class="swatch empty"
-						aria-label="None"
-						title="None"
-						aria-pressed={value === null}
-						on:click={() => pick(null)}
-					></button>
-				{/if}
-				{#each presets as [name, color]}
-					<button
-						type="button"
-						class="swatch"
-						style:background-color={color}
-						aria-label={name}
-						title={name}
-						aria-pressed={value === color}
-						on:click={() => pick(color)}
-					></button>
-				{/each}
-			</div>
+			{#each presets as [name, color]}
+				<button
+					type="button"
+					class="swatch"
+					style:background-color={color}
+					aria-label={name}
+					title={name}
+					aria-pressed={value === color}
+					on:click={() => pick(color)}
+				></button>
+			{/each}
 		</div>
-	{/if}
+	</div>
 </div>
 
 <style lang="postcss">
@@ -183,6 +230,7 @@
 	}
 	.trigger {
 		width: 100%;
+		flex-wrap: wrap;
 		justify-content: space-between;
 		font-weight: 600;
 	}
@@ -214,13 +262,23 @@
 		border-color: theme(colors.text-color);
 	}
 	.panel {
-		display: grid;
+		display: none;
+		position: fixed;
+		inset: auto;
+		margin: 0;
+		width: min(278px, calc(100vw - 16px));
+		max-height: calc(100dvh - 16px);
+		overflow-y: auto;
 		gap: 12px;
-		margin-top: 8px;
 		padding: 12px;
 		background: theme(colors.background-color);
+		color: theme(colors.text-color);
 		border: 1px solid theme(colors.background-icon-button);
 		border-radius: 6px;
+		box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+	}
+	.panel:popover-open {
+		display: grid;
 	}
 	hex-color-picker {
 		width: 100%;

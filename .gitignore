@@ -5,6 +5,7 @@ node_modules
 /.vscode
 /package
 /examples
+/test-results
 .env
 .env.*
 !.env.example

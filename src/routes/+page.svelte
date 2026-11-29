@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Timeline from '$lib/components/timeline/Timeline.svelte';
-	import MediaPool from '$lib/components/Workbench/MediaPool.svelte';
+	import Workbench from '$lib/components/Workbench/Workbench.svelte';
 	import Preview from '$lib/components/Preview/Preview.svelte';
 	import {
 		aboutOverlayOpen,
@@ -154,7 +154,7 @@
 					--largeScreen: {CONSTS.workbenchWidthL}px;
 				"
 			>
-				<MediaPool></MediaPool>
+				<Workbench />
 			</div>
 			<!-- max height is the full height minus the height of the preview controls -->
 			<div class="flex-1 py-4 preview basis-2/3 max-h-[calc(100%-32px)]">
