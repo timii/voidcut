@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
+	import ColorPicker from '$lib/components/shared/ColorPicker.svelte';
 	import type {
 		ITextTimelineElement,
 		ITextTimelineElementSettings,
@@ -107,10 +108,6 @@
 
 	function textareaValue(event: Event): string {
 		return (event.currentTarget as HTMLTextAreaElement).value;
-	}
-
-	function inputChecked(event: Event): boolean {
-		return (event.currentTarget as HTMLInputElement).checked;
 	}
 
 	function applyAtomic(
@@ -253,51 +250,26 @@
 		</div>
 	</div>
 
-	<div class="color-row">
-		<label for="text-color">Text color</label>
-		<input
-			use:historyControl
-			id="text-color"
-			type="color"
+	{#key element.elementId}
+		<ColorPicker
+			label="Text color"
 			value={element.settings.textColor}
-			on:input={(event) =>
-				updateSettings((settings) => ({
-					...settings,
-					textColor: inputValue(event)
-				}))}
-		/>
-	</div>
-
-	<div class="color-row">
-		<label for="transparent-text-background">Transparent background</label>
-		<input
-			id="transparent-text-background"
-			type="checkbox"
-			checked={element.settings.backgroundColor === null}
+			on:start={beginHistorySession}
+			on:finish={commitHistorySession}
 			on:change={(event) =>
-				applyAtomic((settings) => ({
-					...settings,
-					backgroundColor: inputChecked(event) ? null : settings.backgroundColor ?? '#000000'
-				}))}
+				updateSettings((settings) => ({ ...settings, textColor: event.detail }))}
 		/>
-	</div>
-
-	{#if element.settings.backgroundColor !== null}
-		<div class="color-row">
-			<label for="text-background-color">Background color</label>
-			<input
-				use:historyControl
-				id="text-background-color"
-				type="color"
-				value={element.settings.backgroundColor}
-				on:input={(event) =>
-					updateSettings((settings) => ({
-						...settings,
-						backgroundColor: inputValue(event)
-					}))}
-			/>
-		</div>
-	{/if}
+		<ColorPicker
+			label="Background color"
+			value={element.settings.backgroundColor}
+			allowNone
+			on:start={beginHistorySession}
+			on:finish={commitHistorySession}
+			on:clear={() => applyAtomic((settings) => ({ ...settings, backgroundColor: null }))}
+			on:change={(event) =>
+				updateSettings((settings) => ({ ...settings, backgroundColor: event.detail }))}
+		/>
+	{/key}
 
 	<div class="setting-row">
 		<label for="text-border-radius">Radius</label>
@@ -398,17 +370,5 @@
 
 	textarea {
 		resize: vertical;
-	}
-
-	.color-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		font-weight: 600;
-	}
-
-	.color-row input {
-		accent-color: theme(colors.accent-color);
 	}
 </style>
