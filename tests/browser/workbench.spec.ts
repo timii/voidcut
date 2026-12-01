@@ -42,7 +42,7 @@ test('browse media and text, add a caption, and reopen its inspector', async ({ 
 	await expect(text).toBeFocused();
 	await expect(add).toBeVisible();
 
-	const entry = page.getByRole('listitem').getByRole('button', { name: /Opening title/ });
+	const entry = page.getByRole('listitem').getByRole('button', { name: /^Opening title/ });
 	await entry.click();
 	await expect(content).toBeFocused();
 	await expect(content).toHaveValue('Opening title');
@@ -66,7 +66,7 @@ test('list captions across tracks in time order and edit the chosen clip', async
 	await content.fill('Closing');
 	await close.click();
 
-	const rows = page.getByRole('list', { name: 'Text clips' }).getByRole('button');
+	const rows = page.getByRole('list', { name: 'Text clips' }).locator('[data-text-clip]');
 	await expect(rows).toHaveText([/Opening.*00:00\.00/s, /Closing.*00:03\.00/s]);
 	await rows.first().press('Enter');
 	await expect(content).toHaveValue('Opening');
@@ -95,12 +95,43 @@ test('keep overlapping titles distinct and follow timeline deletion and undo', a
 	await content.fill('Revised');
 	await page.getByText('Text color', { exact: true }).click();
 	await page.keyboard.press('Delete');
-	await expect(library.getByRole('button')).toHaveCount(1);
-	await expect(library.getByRole('button')).toContainText('Same title');
+	await expect(library.getByRole('listitem')).toHaveCount(1);
+	await expect(library.getByRole('listitem')).toContainText('Same title');
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(content).toHaveValue('Revised');
 	await close.click();
-	await expect(library.getByRole('button')).toHaveText([/Same title/, /Revised/]);
+	await expect(library.getByRole('listitem')).toHaveText([/Same title/, /Revised/]);
+});
+
+test('delete specific captions from the list and undo without opening the inspector', async ({
+	page
+}) => {
+	await page.getByRole('tab', { name: 'Text' }).click();
+	const add = page.getByRole('button', { name: 'Add text', exact: true });
+	for (let i = 0; i < 2; i++) {
+		await add.click();
+		await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Same title');
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+	}
+	const library = page.getByRole('list', { name: 'Text clips' });
+	const first = library.getByRole('button', { name: /^Same title .*Track 1$/ });
+	const firstId = await first.getAttribute('data-text-clip');
+	expect(firstId).toBeTruthy();
+	const deleteOnTrack = (track: number) =>
+		library.getByRole('button', { name: `Delete Same title at 00:00.00, Track ${track}` });
+	await deleteOnTrack(2).press('Enter');
+	await expect(library.getByRole('listitem')).toHaveCount(1);
+	await expect(first).toBeFocused();
+	expect(await first.getAttribute('data-text-clip')).toBe(firstId);
+	await deleteOnTrack(1).click();
+	await expect(add).toBeFocused();
+	await expect(page.getByText('No text clips yet.')).toBeVisible();
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(first).toBeVisible();
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(library.getByRole('listitem')).toHaveCount(2);
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(library.getByRole('listitem')).toHaveCount(1);
 });
 
 test('keep long caption lists scrollable on a narrow screen', async ({ page }) => {
@@ -120,7 +151,7 @@ test('keep long caption lists scrollable on a narrow screen', async ({ page }) =
 			(el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth
 		)
 	).toBe(true);
-	const last = list.getByRole('button').last();
+	const last = list.locator('[data-text-clip]').last();
 	await last.click();
 	await expect(content).toHaveValue(/number 0$/);
 	await close.click();

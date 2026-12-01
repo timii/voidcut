@@ -15,7 +15,11 @@ import {
 	getDefaultTimelineElementSettings,
 	getTimelineElementSpeed
 } from './timeline-settings.utils';
-import { getIndexOfSelectedElementInTracks, thumbOverSelectedElement } from './timeline.utils';
+import {
+	getIndexOfSelectedElementInTracks,
+	getTimelineElementIndices,
+	thumbOverSelectedElement
+} from './timeline.utils';
 import { generateId } from './utils';
 import { runTimelineEdit, timelineHistory } from './timeline-history.utils';
 
@@ -90,11 +94,15 @@ export function addTextTimelineElement(): boolean {
 }
 
 export function deleteSelectedTimelineElement(): boolean {
+	return deleteTimelineElement(get(selectedElement).elementId);
+}
+
+export function deleteTimelineElement(elementId: string): boolean {
 	if (get(previewPlaying)) {
 		return false;
 	}
 
-	const indices = getIndexOfSelectedElementInTracks();
+	const indices = getTimelineElementIndices(elementId);
 	if (!indices) {
 		return false;
 	}
@@ -112,7 +120,9 @@ export function deleteSelectedTimelineElement(): boolean {
 				index === indices.rowIndex ? { ...currentTrack, elements: updatedElements } : currentTrack
 			);
 		});
-		selectedElement.set({ elementType: undefined, elementId: '' });
+		if (get(selectedElement).elementId === elementId) {
+			selectedElement.set({ elementType: undefined, elementId: '' });
+		}
 		return true;
 	});
 	return true;

@@ -37,7 +37,7 @@ export function mediaDropOnTimeline(e: DragEvent, dropArea: TimelineDropArea, ro
     e.stopPropagation();
 
     // get data from dropped element
-    let mediaDataString = e.dataTransfer?.getData(CONSTS.mediaPoolTransferKey);
+    const mediaDataString = e.dataTransfer?.getData(CONSTS.mediaPoolTransferKey);
 
     if (!mediaDataString) {
         return;
@@ -171,28 +171,22 @@ export function moveTimelineThumb(e: MouseEvent, keepSelectedElement = false) {
     }
 }
 
-// get index of selected timeline element that matches in all tracks
-// if no element selected or no element found return undefined 
 export function getIndexOfSelectedElementInTracks(): ITimelineElementIndeces | undefined {
-    const tracks = get(timelineTracks)
-    const selectedElementId = get(selectedElement).elementId
+    return getTimelineElementIndices(get(selectedElement).elementId);
+}
 
-    // if there is no element selected return undefined
-    if (!selectedElementId) {
+export function getTimelineElementIndices(elementId: string): ITimelineElementIndeces | undefined {
+    if (!elementId) {
         return;
     }
 
+    const tracks = get(timelineTracks);
     for (let rowIndex = 0; rowIndex < tracks.length; rowIndex++) {
-        // search for and get the index of the element inside current track
-        let elementIndex = tracks[rowIndex].elements.findIndex(el => el.elementId === selectedElementId);
-
-        // if an element has been found in the current track we return both the row and element index
+        const elementIndex = tracks[rowIndex].elements.findIndex(el => el.elementId === elementId);
         if (elementIndex > -1) {
             return { rowIndex, elementIndex };
         }
     }
-
-    return;
 }
 
 // check if we are currently at the maximum timeline scale

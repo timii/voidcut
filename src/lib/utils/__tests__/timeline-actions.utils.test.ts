@@ -18,6 +18,7 @@ import {
 import {
 	addTextTimelineElement,
 	deleteSelectedTimelineElement,
+	deleteTimelineElement,
 	duplicateSelectedTimelineElement,
 	nudgeSelectedTimelineElement,
 	skipPlayhead,
@@ -221,6 +222,19 @@ describe('nudgeSelectedTimelineElement', () => {
 });
 
 describe('shared timeline editing actions', () => {
+	it('deletes a clip by id while preserving another selection through undo and redo', () => {
+		setTrack([makeElement('first', 0), makeElement('second', 1000)]);
+		selectedElement.set({ elementId: 'first', elementType: MediaType.Image });
+		expect(deleteTimelineElement('missing')).toBe(false);
+		expect(deleteTimelineElement('second')).toBe(true);
+		expect(get(timelineTracks)[0].elements.map((el) => el.elementId)).toEqual(['first']);
+		expect(get(selectedElement).elementId).toBe('first');
+		expect(timelineHistory.undo()).toBe(true);
+		expect(get(timelineTracks)[0].elements).toHaveLength(2);
+		expect(timelineHistory.redo()).toBe(true);
+		expect(get(selectedElement).elementId).toBe('first');
+	});
+
 	it('deletes the selected element and clears selection', () => {
 		setTrack([makeElement('first', 0), makeElement('selected', 1000)]);
 		selectedElement.set({ elementId: 'selected' });
