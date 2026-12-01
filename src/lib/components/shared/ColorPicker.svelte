@@ -151,20 +151,21 @@
 />
 
 <div role="presentation" on:keydown={handleKey}>
-	<button
-		type="button"
-		class="trigger"
-		aria-expanded={open}
-		aria-haspopup="dialog"
-		bind:this={trigger}
-	>
+	<div class="color-row">
 		<span>{label}</span>
-		<span class="chip">
+		<button
+			type="button"
+			class="chip"
+			aria-label={label + ' ' + (value?.toUpperCase() ?? 'None')}
+			aria-expanded={open}
+			aria-haspopup="dialog"
+			bind:this={trigger}
+		>
 			<span class="swatch" class:empty={value === null} style:background-color={value}></span>
 			{value?.toUpperCase() ?? 'None'}
 			<span class="chevron" aria-hidden="true"></span>
-		</span>
-	</button>
+		</button>
+	</div>
 
 	<div bind:this={panel} class="panel" role="dialog" aria-label={label}>
 		<hex-color-picker
@@ -220,7 +221,7 @@
 </div>
 
 <style lang="postcss">
-	.trigger,
+	.color-row,
 	.chip,
 	.hex,
 	.presets {
@@ -228,8 +229,7 @@
 		align-items: center;
 		gap: 8px;
 	}
-	.trigger {
-		width: 100%;
+	.color-row {
 		flex-wrap: wrap;
 		justify-content: space-between;
 		font-weight: 600;
@@ -255,10 +255,10 @@
 		border-width: 0 1px 1px 0;
 		transform: rotate(45deg);
 	}
-	.trigger[aria-expanded='true'] .chevron {
+	.chip[aria-expanded='true'] .chevron {
 		transform: translate(0, 3px) rotate(225deg);
 	}
-	.trigger:hover .chip {
+	.chip:hover {
 		border-color: theme(colors.text-color);
 	}
 	.panel {

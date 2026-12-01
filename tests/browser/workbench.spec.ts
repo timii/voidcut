@@ -21,6 +21,13 @@ test('browse media and text, add a caption, and reopen its inspector', async ({ 
 	await media.press('ArrowRight');
 	await expect(text).toBeFocused();
 	await expect(add).toBeVisible();
+	await expect(page.getByText('No text clips yet.')).toBeVisible();
+	const panelBounds = await page.getByRole('tabpanel', { name: 'Text' }).boundingBox();
+	const addBounds = await add.boundingBox();
+	if (!panelBounds || !addBounds) throw new Error('Empty Text tab is missing');
+	expect(
+		Math.abs(addBounds.x + addBounds.width / 2 - panelBounds.x - panelBounds.width / 2)
+	).toBeLessThan(2);
 	await text.press('Home');
 	await expect(media).toBeFocused();
 	await expect(filename).toBeVisible();
@@ -35,11 +42,90 @@ test('browse media and text, add a caption, and reopen its inspector', async ({ 
 	await expect(text).toBeFocused();
 	await expect(add).toBeVisible();
 
+	const entry = page.getByRole('listitem').getByRole('button', { name: /Opening title/ });
+	await entry.click();
+	await expect(content).toBeFocused();
+	await expect(content).toHaveValue('Opening title');
 	await media.click();
 	await expect(filename).toBeVisible();
 	await page.getByRole('button', { name: 'Select and move text overlay' }).click();
 	await expect(text).toHaveAttribute('aria-selected', 'true');
 	await expect(content).toHaveValue('Opening title');
+});
+
+test('list captions across tracks in time order and edit the chosen clip', async ({ page }) => {
+	const add = page.getByRole('button', { name: 'Add text', exact: true });
+	const content = page.getByRole('textbox', { name: 'Text', exact: true });
+	const close = page.getByRole('button', { name: 'Close', exact: true });
+	await page.getByRole('tab', { name: 'Text' }).click();
+	await add.click();
+	await content.fill('Opening');
+	await close.click();
+	await page.getByRole('button', { name: 'Skip To End' }).click();
+	await add.click();
+	await content.fill('Closing');
+	await close.click();
+
+	const rows = page.getByRole('list', { name: 'Text clips' }).getByRole('button');
+	await expect(rows).toHaveText([/Opening.*00:00\.00/s, /Closing.*00:03\.00/s]);
+	await rows.first().press('Enter');
+	await expect(content).toHaveValue('Opening');
+	await expect(page.getByText('00:00.00 / 00:06.00')).toBeVisible();
+	await content.fill('');
+	await close.click();
+	await expect(rows.first()).toContainText('Empty text');
+	await expect(rows.first()).toBeFocused();
+	await rows.last().click();
+	await expect(content).toHaveValue('Closing');
+	await expect(page.getByText('00:03.00 / 00:06.00')).toBeVisible();
+});
+
+test('keep overlapping titles distinct and follow timeline deletion and undo', async ({ page }) => {
+	await page.getByRole('tab', { name: 'Text' }).click();
+	const add = page.getByRole('button', { name: 'Add text', exact: true });
+	const close = page.getByRole('button', { name: 'Close', exact: true });
+	const content = page.getByRole('textbox', { name: 'Text', exact: true });
+	for (let i = 0; i < 2; i++) {
+		await add.click();
+		await content.fill('Same title');
+		await close.click();
+	}
+	const library = page.getByRole('list', { name: 'Text clips' });
+	await library.getByRole('button', { name: 'Same title 00:00.00 · Track 2' }).click();
+	await content.fill('Revised');
+	await page.getByText('Text color', { exact: true }).click();
+	await page.keyboard.press('Delete');
+	await expect(library.getByRole('button')).toHaveCount(1);
+	await expect(library.getByRole('button')).toContainText('Same title');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(content).toHaveValue('Revised');
+	await close.click();
+	await expect(library.getByRole('button')).toHaveText([/Same title/, /Revised/]);
+});
+
+test('keep long caption lists scrollable on a narrow screen', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 740 });
+	await page.getByRole('tab', { name: 'Text' }).click();
+	const add = page.getByRole('button', { name: 'Add text', exact: true });
+	const content = page.getByRole('textbox', { name: 'Text', exact: true });
+	const close = page.getByRole('button', { name: 'Close', exact: true });
+	for (let i = 0; i < 8; i++) {
+		await add.click();
+		await content.fill('A long caption that wraps in the inspector, number ' + i);
+		await close.click();
+	}
+	const list = page.getByRole('list', { name: 'Text clips' });
+	expect(
+		await list.evaluate(
+			(el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth
+		)
+	).toBe(true);
+	const last = list.getByRole('button').last();
+	await last.click();
+	await expect(content).toHaveValue(/number 0$/);
+	await close.click();
+	await expect(last).toBeFocused();
+	await expect(add).toBeInViewport();
 });
 
 test('float the color picker without moving the settings and dismiss it from the keyboard or outside', async ({
@@ -52,6 +138,16 @@ test('float the color picker without moving the settings and dismiss it from the
 	const picker = page.getByRole('dialog', { name: 'Text color', exact: true });
 	await foreground.scrollIntoViewIfNeeded();
 	const before = await background.boundingBox();
+	const label = page.getByText('Text color', { exact: true });
+	await label.hover();
+	expect(await foreground.evaluate((button) => button.matches(':hover'))).toBe(false);
+	await label.click();
+	await expect(picker).toBeHidden();
+	const chip = await foreground.boundingBox();
+	if (!chip) throw new Error('Text color chip is missing');
+	await page.mouse.click(chip.x - 4, chip.y + chip.height / 2);
+	await expect(picker).toBeHidden();
+	expect(await foreground.evaluate((button) => button.matches(':hover'))).toBe(false);
 	await foreground.click();
 	await expect(picker).toBeVisible();
 	expect(await background.boundingBox()).toEqual(before);
@@ -62,6 +158,8 @@ test('float the color picker without moving the settings and dismiss it from the
 	await expect(picker).toBeHidden();
 	await expect(foreground).toBeFocused();
 
+	await page.getByText('Background color', { exact: true }).hover();
+	expect(await background.evaluate((button) => button.matches(':hover'))).toBe(false);
 	await background.click();
 	const fill = page.getByRole('dialog', { name: 'Background color', exact: true });
 	await fill.getByRole('button', { name: 'Blue' }).click();

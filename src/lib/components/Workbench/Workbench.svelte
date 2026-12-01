@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
+	import { TEXT_ELEMENT_TYPE, type ITextTimelineElement } from '$lib/interfaces/Timeline';
 	import { addTextTimelineElement } from '$lib/utils/timeline-actions.utils';
-	import { previewPlaying, selectedElement } from '../../../stores/store';
+	import { currentPlaybackTime, selectedElement } from '../../../stores/store';
 	import MediaPool from './MediaPool.svelte';
+	import TextPool from './TextPool.svelte';
 	import TimelineElementSettings from './TimelineElementSettings.svelte';
 
 	const tabs = ['Media', 'Text'] as const;
@@ -11,15 +12,29 @@
 	let active: Tab = 'Media';
 	let buttons: HTMLButtonElement[] = [];
 	let workbench: HTMLDivElement;
+	let openedFromList = '';
 
 	$: if ($selectedElement.elementId) {
 		active = $selectedElement.elementType === TEXT_ELEMENT_TYPE ? 'Text' : 'Media';
 	}
 
 	function browse(tab: Tab) {
+		openedFromList = '';
 		active = tab;
 		selectedElement.set({ elementId: '', elementType: undefined });
 		buttons[tabs.indexOf(tab)].focus();
+	}
+
+	async function closeInspector(tab: Tab) {
+		const clipId = openedFromList;
+		const restoreFocus = clipId && clipId === $selectedElement.elementId;
+		browse(tab);
+		if (restoreFocus) {
+			await tick();
+			workbench
+				.querySelector<HTMLButtonElement>(`[data-text-clip="${CSS.escape(clipId)}"]`)
+				?.focus();
+		}
 	}
 
 	function navigate(event: KeyboardEvent, index: number) {
@@ -45,13 +60,25 @@
 		browse(tabs[next]);
 	}
 
-	async function addText() {
-		if (addTextTimelineElement()) {
-			await tick();
-			const input = workbench.querySelector('textarea');
-			input?.focus();
-			input?.select();
+	async function openText(clip?: ITextTimelineElement) {
+		openedFromList = clip?.elementId ?? '';
+		if (clip) {
+			// keep the current frame when the chosen clip is already visible
+			if (
+				$currentPlaybackTime < clip.playbackStartTime ||
+				$currentPlaybackTime >= clip.playbackStartTime + clip.duration
+			) {
+				currentPlaybackTime.set(clip.playbackStartTime);
+			}
+			selectedElement.set({ elementId: clip.elementId, elementType: clip.type });
+		} else if (!addTextTimelineElement()) {
+			return;
 		}
+
+		await tick();
+		const input = workbench.querySelector('textarea');
+		input?.focus();
+		if (!clip) input?.select();
 	}
 </script>
 
@@ -84,17 +111,11 @@
 		>
 			{#if active === tab}
 				{#if $selectedElement.elementId}
-					<TimelineElementSettings on:close={() => browse(tab)} />
+					<TimelineElementSettings on:close={() => closeInspector(tab)} />
 				{:else if tab === 'Media'}
 					<MediaPool />
 				{:else}
-					<div class="p-4">
-						<button type="button" class="add-text" on:click={addText} disabled={$previewPlaying}>
-							<span aria-hidden="true" class="sample">Aa</span>
-							Add text
-							<span aria-hidden="true" class="plus">+</span>
-						</button>
-					</div>
+					<TextPool {openText} />
 				{/if}
 			{/if}
 		</div>
@@ -124,32 +145,5 @@
 	button:focus-visible {
 		outline: 2px solid theme(colors.accent.300);
 		outline-offset: -2px;
-	}
-	.add-text {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		width: 100%;
-		padding: 10px 12px;
-		border: 1px solid theme(colors.background-icon-button);
-		border-radius: 6px;
-		color: theme(colors.text-highlight);
-		text-align: left;
-	}
-	.add-text:hover:enabled {
-		background: theme(colors.background-timeline-row);
-		border-color: theme(colors.accent-color);
-	}
-	.add-text:disabled {
-		opacity: 0.5;
-	}
-	.sample {
-		font-size: 1.5rem;
-		line-height: 1;
-		font-weight: 600;
-	}
-	.plus {
-		margin-left: auto;
-		font-size: 1.25rem;
 	}
 </style>
