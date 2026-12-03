@@ -80,6 +80,55 @@ test('list captions across tracks in time order and edit the chosen clip', async
 	await expect(page.getByText('00:03.00 / 00:06.00')).toBeVisible();
 });
 
+test('highlight only the matching timeline clip while hovering over a text row', async ({
+	page
+}) => {
+	const text = page.getByRole('tab', { name: 'Text' });
+	await text.click();
+	for (let i = 0; i < 2; i++) {
+		await page.getByRole('button', { name: 'Add text', exact: true }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+	}
+
+	const rows = page.getByRole('list', { name: 'Text clips' }).getByRole('listitem');
+	const first = rows.first().locator('[data-text-clip]');
+	const id = await first.getAttribute('data-text-clip');
+	const timelineClip = page.locator(`[data-element-id="${id}"]`);
+	const highlights = page.locator('.timeline-row-element.is-linked-hover');
+	await text.hover();
+	const rowBackground = await rows.first().evaluate((el) => getComputedStyle(el).backgroundColor);
+	await first.hover();
+	await expect(rows.first()).not.toHaveCSS('background-color', rowBackground);
+	const panel = page.getByRole('tabpanel', { name: 'Text' });
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 740 });
+		const panelBounds = await panel.boundingBox();
+		const rowBounds = await rows.first().boundingBox();
+		if (!panelBounds || !rowBounds) throw new Error('Text panel or row is missing');
+		expect(rowBounds.x).toBeCloseTo(panelBounds.x, 0);
+		expect(rowBounds.width).toBeCloseTo(panelBounds.width, 0);
+		await page.mouse.move(panelBounds.x + 1, rowBounds.y + rowBounds.height / 2);
+		await expect(rows.first()).not.toHaveCSS('background-color', rowBackground);
+	}
+	await expect(first).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+	await expect(timelineClip).toHaveClass(/is-linked-hover/);
+	await expect(highlights).toHaveCount(1);
+	await expect(timelineClip.getByRole('button')).toHaveCount(0);
+
+	await rows
+		.first()
+		.getByRole('button', { name: /^Delete/ })
+		.hover();
+	await expect(timelineClip).toHaveClass(/is-linked-hover/);
+	await text.hover();
+	await expect(highlights).toHaveCount(0);
+
+	await first.hover();
+	await first.click();
+	await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toBeVisible();
+	await expect(highlights).toHaveCount(0);
+});
+
 test('keep overlapping titles distinct and follow timeline deletion and undo', async ({ page }) => {
 	await page.getByRole('tab', { name: 'Text' }).click();
 	const add = page.getByRole('button', { name: 'Add text', exact: true });
@@ -147,9 +196,13 @@ test('keep long caption lists scrollable on a narrow screen', async ({ page }) =
 	}
 	const list = page.getByRole('list', { name: 'Text clips' });
 	expect(
-		await list.evaluate(
-			(el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth
-		)
+		await list.evaluate((el) => {
+			const container = el.parentElement!;
+			return (
+				container.scrollHeight > container.clientHeight &&
+				container.scrollWidth === container.clientWidth
+			);
+		})
 	).toBe(true);
 	const last = list.locator('[data-text-clip]').last();
 	await last.click();
@@ -157,6 +210,9 @@ test('keep long caption lists scrollable on a narrow screen', async ({ page }) =
 	await close.click();
 	await expect(last).toBeFocused();
 	await expect(add).toBeInViewport();
+	const rightEdge = (el: Element) => el.getBoundingClientRect().right;
+	const remove = list.getByRole('button', { name: /^Delete/ }).last();
+	expect(await remove.evaluate(rightEdge)).toBeCloseTo(await add.evaluate(rightEdge), 0);
 });
 
 test('float the color picker without moving the settings and dismiss it from the keyboard or outside', async ({

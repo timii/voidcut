@@ -72,6 +72,7 @@ export const selectedElement = writable<ISelectedElement>({ elementId: '' }); //
 
 // Workbench
 export const availableMedia = writable<IMedia[]>([]);
+export const hoveredTextClipId = writable<string | null>(null);
 
 // Preview
 export const previewPlaying = writable(false);

@@ -21,6 +21,7 @@
 		draggedElementPosition,
 		draggedOverThreshold,
 		elementResizeData,
+		hoveredTextClipId,
 		isThumbBeingDragged,
 		isTimelineElementBeingDragged,
 		isTimelineElementBeingResized,
@@ -564,7 +565,9 @@
 	class:bg-background-timeline-row-element={element.type !== MediaType.Audio &&
 		element.type !== TEXT_ELEMENT_TYPE}
 	class:bg-background-timeline-row-element-audio={element.type === MediaType.Audio}
-	class:bg-accent-700={element.type === TEXT_ELEMENT_TYPE}
+	class:text-clip={element.type === TEXT_ELEMENT_TYPE}
+	class:is-linked-hover={element.type === TEXT_ELEMENT_TYPE &&
+		$hoveredTextClipId === element.elementId}
 	style="
 		height: {CONSTS.timelineRowElementHeight}px;
 		width: {elementWidth}px;
@@ -600,9 +603,9 @@
 	<div class="image-container h-full w-full relative pointer-events-none">
 		{#if element.type === TEXT_ELEMENT_TYPE}
 			<div
-				class="h-full w-full overflow-hidden text-ellipsis whitespace-nowrap px-3 flex items-center text-xs font-medium text-text-highlight"
+				class="h-full w-full overflow-hidden px-3 flex items-center text-xs font-medium text-text-highlight"
 			>
-				{textLabel}
+				<span class="truncate">{textLabel}</span>
 			</div>
 		{:else if element.type === MediaType.Audio}
 			<div
@@ -649,6 +652,15 @@
 </div>
 
 <style lang="postcss">
+	.text-clip {
+		background-color: #514261;
+	}
+
+	.is-linked-hover {
+		outline: 2px solid #d3bafa;
+		outline-offset: -2px;
+	}
+
 	.image {
 		background-image: var(--imageUrl);
 		background-repeat: repeat-x; /* repeat horizontally */

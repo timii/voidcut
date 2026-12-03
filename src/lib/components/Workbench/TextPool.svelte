@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import DeleteIcon from '$lib/assets/workbench/delete.png';
 	import { TEXT_ELEMENT_TYPE, type ITextTimelineElement } from '$lib/interfaces/Timeline';
 	import { deleteTimelineElement } from '$lib/utils/timeline-actions.utils';
 	import { getTimelineTextLabel } from '$lib/utils/text-overlay.utils';
 	import { formatPlaybackTime } from '$lib/utils/time.utils';
-	import { previewPlaying, timelineTracks } from '../../../stores/store';
+	import { hoveredTextClipId, previewPlaying, timelineTracks } from '../../../stores/store';
 	import Button from '../shared/Button.svelte';
 
 	export let openText: (clip?: ITextTimelineElement) => unknown;
@@ -18,6 +18,15 @@
 				.map((clip) => ({ clip, trackNumber: index + 1 }))
 		)
 		.sort((a, b) => a.clip.playbackStartTime - b.clip.playbackStartTime);
+
+	$: if (
+		$hoveredTextClipId &&
+		($previewPlaying || !clips.some(({ clip }) => clip.elementId === $hoveredTextClipId))
+	) {
+		hoveredTextClipId.set(null);
+	}
+
+	onDestroy(() => hoveredTextClipId.set(null));
 
 	async function removeClip(id: string, index: number) {
 		if (!deleteTimelineElement(id)) return;
@@ -43,11 +52,23 @@
 					on:click={() => openText()}>+</button
 				>
 			</div>
-			<ul class="min-h-0 overflow-y-auto" aria-label="Text clips">
+			<ul aria-label="Text clips">
 				{#each clips as { clip, trackNumber }, index (clip.elementId)}
 					{@const title = getTimelineTextLabel(clip.settings.text, clip.settings.textCase)}
 					{@const time = formatPlaybackTime(clip.playbackStartTime)}
-					<li>
+					<li
+						class:is-hovered={$hoveredTextClipId === clip.elementId}
+						on:pointerenter={(event) => {
+							if (event.pointerType === 'mouse' && !$previewPlaying) {
+								hoveredTextClipId.set(clip.elementId);
+							}
+						}}
+						on:pointerleave={(event) => {
+							if (event.pointerType === 'mouse' && $hoveredTextClipId === clip.elementId) {
+								hoveredTextClipId.set(null);
+							}
+						}}
+					>
 						<button
 							class="entry"
 							data-text-clip={clip.elementId}
@@ -93,16 +114,21 @@
 	}
 	.collection {
 		height: 100%;
-		display: flex;
-		flex-direction: column;
-		padding: 0 12px 8px;
+		overflow-y: auto;
+		scroll-padding-top: 47px;
+		--gutter: 12px;
+		padding-bottom: 8px;
 	}
 	.list-header {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background-color: theme(colors.background-highlight);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 6px;
-		padding: 8px 0 8px 4px;
+		padding: 8px var(--gutter) 8px calc(var(--gutter) + 4px);
 		font-size: 12px;
 		line-height: 16px;
 		font-weight: 500;
@@ -128,8 +154,12 @@
 		display: flex;
 		gap: 4px;
 		align-items: center;
-		padding: 2px 0;
+		padding-right: var(--gutter);
 		border-bottom: 1px solid rgb(255 255 255 / 8%);
+	}
+	li.is-hovered,
+	.add:hover:enabled {
+		background-color: theme(colors.background-timeline-row);
 	}
 	.entry {
 		flex: 1;
@@ -138,9 +168,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		min-height: 48px;
-		padding: 6px 4px;
-		border-radius: 4px;
+		min-height: 52px;
+		padding: 8px 4px 8px calc(var(--gutter) + 4px);
 		text-align: left;
 	}
 	.caption {
@@ -174,12 +203,12 @@
 	.remove:focus-visible img {
 		opacity: 1;
 	}
-	button:hover:enabled {
-		background: theme(colors.background-timeline-row);
+	.remove:hover:enabled {
+		background-color: theme(colors.background-icon-button);
 	}
 	@container (max-width: 280px) {
 		.collection {
-			padding-inline: 8px;
+			--gutter: 8px;
 		}
 		.entry {
 			flex-direction: column;
