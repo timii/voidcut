@@ -1,14 +1,18 @@
 <script lang="ts">
+	import { createEventDispatcher } from 'svelte';
 	import { MediaType } from '$lib/interfaces/Media';
 	import type {
 		IAudioTimelineElementSettings,
 		IImageTimelineElementSettings,
+		IMediaTimelineElement,
 		ITimelineElement,
 		ITimelineTrack,
 		IVideoTimelineElementSettings,
+		TimelineElementType,
 		TimelineElementScaleMode,
 		TimelineElementSpeed
 	} from '$lib/interfaces/Timeline';
+	import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 	import type { PreviewAspectRatio } from '$lib/interfaces/Player';
 	import { selectedElement, timelineTracks } from '../../../stores/store';
 	import {
@@ -30,7 +34,10 @@
 		getDisplayedScaleMode,
 		MEDIA_CROP_ASPECT_RATIO_PRESETS
 	} from '$lib/utils/media-transform.utils';
+	import { getTimelineTextLabel, replaceTextElementSettings } from '$lib/utils/text-overlay.utils';
+	import TextElementSettings from './TextElementSettings.svelte';
 
+	const dispatch = createEventDispatcher<{ close: undefined }>();
 	let warning = '';
 	let lastSelectedElementId = '';
 	let cropOptionsOpen = false;
@@ -58,13 +65,15 @@
 		return undefined;
 	}
 
-	function deselectElement() {
-		selectedElement.set({ elementId: '', mediaType: undefined });
-	}
-
-	function formatMediaType(type: MediaType): string {
+	function formatMediaType(type: TimelineElementType): string {
 		const lowercaseType = type.toLowerCase();
 		return lowercaseType.charAt(0).toUpperCase() + lowercaseType.slice(1);
+	}
+
+	function getElementName(element: ITimelineElement): string {
+		return element.type === TEXT_ELEMENT_TYPE
+			? getTimelineTextLabel(element.settings.text, element.settings.textCase)
+			: element.mediaName;
 	}
 
 	function numberFromEvent(e: Event): number {
@@ -73,41 +82,48 @@
 
 	function updateSelectedElement(
 		createElement: (
-			element: ITimelineElement,
+			element: IMediaTimelineElement,
 			tracks: ITimelineTrack[],
 			rowIndex: number,
 			elementIndex: number
-		) => ITimelineElement | undefined
+		) => IMediaTimelineElement | undefined
 	) {
 		if (!selectedData) {
 			return;
 		}
 
-		runTimelineEdit(() => timelineTracks.update((tracks) => {
-			const nextElement = createElement(
-				tracks[selectedData!.rowIndex].elements[selectedData!.elementIndex],
-				tracks,
-				selectedData!.rowIndex,
-				selectedData!.elementIndex
-			);
-
-			if (!nextElement) {
-				return tracks;
-			}
-
-			return tracks.map((track, rowIndex) => {
-				if (rowIndex !== selectedData!.rowIndex) {
-					return track;
+		runTimelineEdit(() =>
+			timelineTracks.update((tracks) => {
+				const currentElement = tracks[selectedData!.rowIndex].elements[selectedData!.elementIndex];
+				if (currentElement.type === TEXT_ELEMENT_TYPE) {
+					return tracks;
 				}
 
-				return {
-					...track,
-					elements: track.elements.map((element, elementIndex) =>
-						elementIndex === selectedData!.elementIndex ? nextElement : element
-					)
-				};
-			});
-		}));
+				const nextElement = createElement(
+					currentElement,
+					tracks,
+					selectedData!.rowIndex,
+					selectedData!.elementIndex
+				);
+
+				if (!nextElement) {
+					return tracks;
+				}
+
+				return tracks.map((track, rowIndex) => {
+					if (rowIndex !== selectedData!.rowIndex) {
+						return track;
+					}
+
+					return {
+						...track,
+						elements: track.elements.map((element, elementIndex) =>
+							elementIndex === selectedData!.elementIndex ? nextElement : element
+						)
+					};
+				});
+			})
+		);
 	}
 
 	function historyRange(node: HTMLInputElement) {
@@ -265,6 +281,18 @@
 	}
 
 	function resetSettings() {
+		if (selectedData?.element.type === TEXT_ELEMENT_TYPE) {
+			warning = '';
+			runTimelineEdit(() =>
+				timelineTracks.update((tracks) =>
+					replaceTextElementSettings(tracks, selectedData!.element.elementId, () =>
+						getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
+					)
+				)
+			);
+			return;
+		}
+
 		updateSelectedElement((element, tracks, rowIndex, elementIndex) => {
 			const defaultSettings = getDefaultTimelineElementSettings(element.type);
 			const nextDuration =
@@ -318,7 +346,7 @@
 		<div class="flex flex-col gap-4 text-text-color text-sm">
 			<div class="flex items-start justify-between gap-3">
 				<div class="min-w-0">
-					<div class="font-semibold truncate">{selectedData.element.mediaName}</div>
+					<div class="font-semibold truncate">{getElementName(selectedData.element)}</div>
 					<div class="text-text-info text-xs mt-1">
 						{formatMediaType(selectedData.element.type)} - {formatTime(
 							selectedData.element.duration
@@ -327,7 +355,7 @@
 				</div>
 				<div class="flex gap-2">
 					<button class="action-button" on:click={resetSettings}>Reset</button>
-					<button class="action-button" on:click={deselectElement}>Close</button>
+					<button class="action-button" on:click={() => dispatch('close')}>Close</button>
 				</div>
 			</div>
 
@@ -337,7 +365,9 @@
 				</div>
 			{/if}
 
-			{#if selectedData.element.type === MediaType.Audio}
+			{#if selectedData.element.type === TEXT_ELEMENT_TYPE}
+				<TextElementSettings element={selectedData.element}></TextElementSettings>
+			{:else if selectedData.element.type === MediaType.Audio}
 				{@const settings = getAudioSettings(selectedData.element)}
 				<div class="setting-row">
 					<label for="audio-volume">Volume</label>
@@ -444,11 +474,7 @@
 					</div>
 					{#if cropOptionsOpen}
 						<div class="button-grid">
-							<button
-								type="button"
-								class="preset-button"
-								on:click={() => applyScaleMode('fit')}
-							>
+							<button type="button" class="preset-button" on:click={() => applyScaleMode('fit')}>
 								Original
 							</button>
 							{#each MEDIA_CROP_ASPECT_RATIO_PRESETS as ratio}
@@ -580,11 +606,7 @@
 					</div>
 					{#if cropOptionsOpen}
 						<div class="button-grid">
-							<button
-								type="button"
-								class="preset-button"
-								on:click={() => applyScaleMode('fit')}
-							>
+							<button type="button" class="preset-button" on:click={() => applyScaleMode('fit')}>
 								Original
 							</button>
 							{#each MEDIA_CROP_ASPECT_RATIO_PRESETS as ratio}

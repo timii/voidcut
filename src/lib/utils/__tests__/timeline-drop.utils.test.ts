@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type {
 	IImageTimelineElementSettings,
+	IMediaTimelineElement,
 	ITimelineElement,
 	ITimelineElementBounds
 } from '$lib/interfaces/Timeline';
@@ -18,7 +19,7 @@ function makeElement(
 	elementId: string,
 	playbackStartTime: number,
 	duration: number,
-	extra: Partial<ITimelineElement> = {}
+	extra: Partial<IMediaTimelineElement> = {}
 ): ITimelineElement {
 	return {
 		elementId,

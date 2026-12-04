@@ -4,13 +4,13 @@
 		type ITimelineDraggedElementData,
 		type ITimelineDraggedElementPosition,
 		type ITimelineElement,
+		TEXT_ELEMENT_TYPE,
 		TimelineElementResizeSide
 	} from '$lib/interfaces/Timeline';
 	import { CONSTS } from '$lib/utils/consts';
 	import {
 		convertMsToPx,
 		convertPxToMs,
-		elementIsAnImage,
 		getRelativeMousePosition,
 		onlyPrimaryButtonClicked
 	} from '$lib/utils/utils';
@@ -21,6 +21,7 @@
 		draggedElementPosition,
 		draggedOverThreshold,
 		elementResizeData,
+		hoveredTextClipId,
 		isThumbBeingDragged,
 		isTimelineElementBeingDragged,
 		isTimelineElementBeingResized,
@@ -37,14 +38,22 @@
 		isCurrentElementBeingResized
 	} from '$lib/utils/timeline.utils';
 	import TimelineFilmstrip from './TimelineFilmstrip.svelte';
-	import { getTimelineElementSpeed } from '$lib/utils/timeline-settings.utils';
+	import {
+		elementUsesSourceTiming,
+		getTimelineElementSpeed
+	} from '$lib/utils/timeline-settings.utils';
 	import { runTimelineEdit, timelineHistory } from '$lib/utils/timeline-history.utils';
+	import { getTimelineTextLabel } from '$lib/utils/text-overlay.utils';
 
 	export let element: ITimelineElement = {} as ITimelineElement;
 	export let elementIndex: number;
 	export let rowIndex: number;
 
 	$: isSelected = getSelectedElement($selectedElement);
+	$: textLabel =
+		element.type === TEXT_ELEMENT_TYPE
+			? getTimelineTextLabel(element.settings.text, element.settings.textCase)
+			: '';
 
 	// dynamically calculate left offset of element
 	// here we actually don't want to use the util function to convert to px since we want the leftOffset to update when the currentTimelineScale changes
@@ -174,7 +183,7 @@
 		isTimelineElementBeingDragged.set(true);
 
 		// update selected element sore value with current element data
-		selectedElement.set({ mediaType: element.type, elementId: element.elementId });
+		selectedElement.set({ elementType: element.type, elementId: element.elementId });
 
 		const curEl = e.detail.currentNode;
 		const elDomRect = curEl.getBoundingClientRect();
@@ -312,7 +321,7 @@
 		const dx = resizeStartPosition - e.x;
 
 		// we need to block the resize if we try to increase the element size even though we haven't trimmed anything from that side
-		if (dx > 0 && element.trimFromStart === 0 && !elementIsAnImage(element)) {
+		if (dx > 0 && element.trimFromStart === 0 && elementUsesSourceTiming(element)) {
 			return;
 		}
 
@@ -368,38 +377,40 @@
 		position = { ...position, x: leftOffset };
 
 		// update duration, playbackStartTime and mediaStartTime of element in store
-		runTimelineEdit(() => timelineTracks.update((tracks) => {
-			const curEl = tracks[rowIndex].elements[elementIndex];
+		runTimelineEdit(() =>
+			timelineTracks.update((tracks) => {
+				const curEl = tracks[rowIndex].elements[elementIndex];
 
-			let newTrimFromStart = element.trimFromStart;
+				let newTrimFromStart = element.trimFromStart;
 
-			// only update the mediaStartTime when the current element is not an image
-			if (!elementIsAnImage(element) && resizeStartWidth) {
-				newTrimFromStart += Math.round((resizeStartWidth - newWidthInMs) * speed);
-				newTrimFromStart = Math.max(newTrimFromStart, 0);
-			}
+				// only update the mediaStartTime when the current element is not an image
+				if (elementUsesSourceTiming(element) && resizeStartWidth) {
+					newTrimFromStart += Math.round((resizeStartWidth - newWidthInMs) * speed);
+					newTrimFromStart = Math.max(newTrimFromStart, 0);
+				}
 
-			// update the left offset for the svg if shown
-			svgLeftTrim = convertMsToPx(newTrimFromStart);
+				// update the left offset for the svg if shown
+				svgLeftTrim = convertMsToPx(newTrimFromStart);
 
-			const nextElement = {
-				...curEl,
-				duration: newWidthInMs,
-				playbackStartTime: newLeftOffsetInMs,
-				trimFromStart: newTrimFromStart
-			};
+				const nextElement = {
+					...curEl,
+					duration: newWidthInMs,
+					playbackStartTime: newLeftOffsetInMs,
+					trimFromStart: newTrimFromStart
+				};
 
-			return tracks.map((track, index) =>
-				index === rowIndex
-					? {
-							...track,
-							elements: track.elements.map((item, itemIndex) =>
-								itemIndex === elementIndex ? nextElement : item
-							)
-					  }
-					: track
-			);
-		}));
+				return tracks.map((track, index) =>
+					index === rowIndex
+						? {
+								...track,
+								elements: track.elements.map((item, itemIndex) =>
+									itemIndex === elementIndex ? nextElement : item
+								)
+						  }
+						: track
+				);
+			})
+		);
 
 		resizeStartWidth = newWidthInMs;
 	}
@@ -425,7 +436,7 @@
 		const dx = -(resizeStartPosition - e.x);
 
 		// we need to block the resize if we try to increase the element size even though we haven't trimmed anything from that side
-		if (dx > 0 && element.trimFromEnd === 0 && !elementIsAnImage(element)) {
+		if (dx > 0 && element.trimFromEnd === 0 && elementUsesSourceTiming(element)) {
 			return;
 		}
 
@@ -466,34 +477,36 @@
 		elementWidth = newWidth;
 
 		// update duration of element in store
-		runTimelineEdit(() => timelineTracks.update((tracks) => {
-			const curEl = tracks[rowIndex].elements[elementIndex];
+		runTimelineEdit(() =>
+			timelineTracks.update((tracks) => {
+				const curEl = tracks[rowIndex].elements[elementIndex];
 
-			let newTrimFromEnd = element.trimFromEnd;
+				let newTrimFromEnd = element.trimFromEnd;
 
-			// only update the mediaStartTime when the current element is not an image
-			if (!elementIsAnImage(element) && resizeStartWidth) {
-				newTrimFromEnd += Math.round((resizeStartWidth - newWidthInMs) * speed);
-				newTrimFromEnd = Math.max(newTrimFromEnd, 0);
-			}
+				// only update the mediaStartTime when the current element is not an image
+				if (elementUsesSourceTiming(element) && resizeStartWidth) {
+					newTrimFromEnd += Math.round((resizeStartWidth - newWidthInMs) * speed);
+					newTrimFromEnd = Math.max(newTrimFromEnd, 0);
+				}
 
-			const nextElement = {
-				...curEl,
-				duration: newWidthInMs,
-				trimFromEnd: newTrimFromEnd
-			};
+				const nextElement = {
+					...curEl,
+					duration: newWidthInMs,
+					trimFromEnd: newTrimFromEnd
+				};
 
-			return tracks.map((track, index) =>
-				index === rowIndex
-					? {
-							...track,
-							elements: track.elements.map((item, itemIndex) =>
-								itemIndex === elementIndex ? nextElement : item
-							)
-					  }
-					: track
-			);
-		}));
+				return tracks.map((track, index) =>
+					index === rowIndex
+						? {
+								...track,
+								elements: track.elements.map((item, itemIndex) =>
+									itemIndex === elementIndex ? nextElement : item
+								)
+						  }
+						: track
+				);
+			})
+		);
 
 		resizeStartWidth = newWidthInMs;
 	}
@@ -511,7 +524,7 @@
 		}
 
 		// set current element as selected when starting to resize
-		selectedElement.set({ elementId: element.elementId, mediaType: element.type });
+		selectedElement.set({ elementId: element.elementId, elementType: element.type });
 
 		// get the end time of the next element to the left
 		const leftElEndTime = getNextLeftElementEndTime(rowIndex, elementIndex);
@@ -549,11 +562,16 @@
 <!-- #region drag element -->
 <div
 	class="timeline-row-element mr-5 rounded cursor-grab absolute"
+	class:bg-background-timeline-row-element={element.type !== MediaType.Audio &&
+		element.type !== TEXT_ELEMENT_TYPE}
+	class:bg-background-timeline-row-element-audio={element.type === MediaType.Audio}
+	class:text-clip={element.type === TEXT_ELEMENT_TYPE}
+	class:is-linked-hover={element.type === TEXT_ELEMENT_TYPE &&
+		$hoveredTextClipId === element.elementId}
 	style="
 		height: {CONSTS.timelineRowElementHeight}px;
 		width: {elementWidth}px;
 		z-index: {dragging ? '50' : 'auto'};
-		background-color: {element.type === MediaType.Audio ? '#cc7000' : '#414149'};
 
 	"
 	data-element-el-index={elementIndex}
@@ -583,7 +601,13 @@
 	<div class="timeline-row-element-drag-area w-[calc(100%-16px)] h-full absolute left-2"></div>
 
 	<div class="image-container h-full w-full relative pointer-events-none">
-		{#if element.type === MediaType.Audio}
+		{#if element.type === TEXT_ELEMENT_TYPE}
+			<div
+				class="h-full w-full overflow-hidden px-3 flex items-center text-xs font-medium text-text-highlight"
+			>
+				<span class="truncate">{textLabel}</span>
+			</div>
+		{:else if element.type === MediaType.Audio}
 			<div
 				class="overflow-hidden relative h-full w-full rounded"
 				style="
@@ -628,6 +652,15 @@
 </div>
 
 <style lang="postcss">
+	.text-clip {
+		background-color: #514261;
+	}
+
+	.is-linked-hover {
+		outline: 2px solid #d3bafa;
+		outline-offset: -2px;
+	}
+
 	.image {
 		background-image: var(--imageUrl);
 		background-repeat: repeat-x; /* repeat horizontally */

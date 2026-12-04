@@ -10,12 +10,14 @@
 		"deploy": "tsx scripts/deploy.ts",
 		"deploy:site": "npm run build && gh-pages -d build",
 		"test": "vitest run",
+		"test:browser": "playwright test",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write ."
 	},
 	"devDependencies": {
+		"@playwright/test": "^1.65.1",
 		"@sveltejs/adapter-auto": "^2.0.0",
 		"@sveltejs/adapter-static": "^2.0.3",
 		"@sveltejs/kit": "^1.27.4",
@@ -43,6 +45,7 @@
 		"@ffmpeg/ffmpeg": "^0.12.10",
 		"@ffmpeg/util": "^0.12.1",
 		"@neodrag/svelte": "^2.0.6",
-		"idb-keyval": "^6.2.1"
+		"idb-keyval": "^6.2.1",
+		"vanilla-colorful": "^0.7.2"
 	}
 }

@@ -1,4 +1,5 @@
 import { get } from 'svelte/store';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import { availableMedia, selectedElement, timelineTracks } from '../../stores/store';
 import { timelineHistory } from './timeline-history.utils';
 
@@ -11,7 +12,9 @@ export function deleteMediaFromProject(mediaId: string): boolean {
 	const nextTracks = get(timelineTracks)
 		.map((track) => ({
 			...track,
-			elements: track.elements.filter((element) => element.mediaId !== mediaId)
+			elements: track.elements.filter(
+				(element) => element.type === TEXT_ELEMENT_TYPE || element.mediaId !== mediaId
+			)
 		}))
 		.filter((track) => track.elements.length > 0);
 	timelineTracks.set(nextTracks);
@@ -21,7 +24,7 @@ export function deleteMediaFromProject(mediaId: string): boolean {
 		track.elements.some((element) => element.elementId === selectedId)
 	);
 	if (!selectionStillExists) {
-		selectedElement.set({ elementId: '', mediaType: undefined });
+		selectedElement.set({ elementId: '', elementType: undefined });
 	}
 
 	// deleting source media invalidates older timeline snapshots that reference it
