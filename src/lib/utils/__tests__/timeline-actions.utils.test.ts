@@ -3,9 +3,11 @@ import { get } from 'svelte/store';
 import { MediaType } from '$lib/interfaces/Media';
 import type {
 	IImageTimelineElementSettings,
+	ITextTimelineElement,
 	ITimelineElement,
 	ITimelineTrack
 } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import {
 	currentPlaybackTime,
 	maxPlaybackTime,
@@ -14,7 +16,9 @@ import {
 	timelineTracks
 } from '../../../stores/store';
 import {
+	addTextTimelineElement,
 	deleteSelectedTimelineElement,
+	deleteTimelineElement,
 	duplicateSelectedTimelineElement,
 	nudgeSelectedTimelineElement,
 	skipPlayhead,
@@ -22,6 +26,7 @@ import {
 	stepPlayhead
 } from '../timeline-actions.utils';
 import { timelineHistory } from '../timeline-history.utils';
+import { getDefaultTimelineElementSettings } from '../timeline-settings.utils';
 
 const settings: IImageTimelineElementSettings = {
 	flipHorizontal: false,
@@ -97,10 +102,75 @@ describe('skipPlayhead', () => {
 	});
 });
 
+describe('addTextTimelineElement', () => {
+	it('creates a default text element at the playhead on a new top track', () => {
+		const existingTrack: ITimelineTrack = {
+			trackId: 'existing-track',
+			elements: [makeElement('existing', 0)]
+		};
+		timelineTracks.set([existingTrack]);
+		currentPlaybackTime.set(4250);
+
+		expect(addTextTimelineElement()).toBe(true);
+
+		const tracks = get(timelineTracks);
+		expect(tracks).toHaveLength(2);
+		expect(tracks[1]).toBe(existingTrack);
+		expect(tracks[0].trackId).not.toBe(existingTrack.trackId);
+		expect(tracks[0].elements).toHaveLength(1);
+		expect(tracks[0].elements[0]).toMatchObject({
+			type: TEXT_ELEMENT_TYPE,
+			duration: 3000,
+			maxDuration: undefined,
+			playbackStartTime: 4250,
+			trimFromStart: 0,
+			trimFromEnd: 0,
+			settings: getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
+		});
+	});
+
+	it('selects the created text element with its discriminant', () => {
+		addTextTimelineElement();
+
+		const element = get(timelineTracks)[0].elements[0];
+		expect(element.elementId).toBeTruthy();
+		expect(get(selectedElement)).toEqual({
+			elementId: element.elementId,
+			elementType: TEXT_ELEMENT_TYPE
+		});
+	});
+
+	it('does not create text during playback', () => {
+		previewPlaying.set(true);
+
+		expect(addTextTimelineElement()).toBe(false);
+		expect(get(timelineTracks)).toEqual([]);
+		expect(get(selectedElement)).toEqual({ elementId: '' });
+	});
+
+	it('undoes and redoes track creation together with selection', () => {
+		selectedElement.set({ elementId: 'prior', elementType: MediaType.Image });
+		addTextTimelineElement();
+		const createdTracks = get(timelineTracks);
+		const createdSelection = get(selectedElement);
+
+		expect(timelineHistory.undo()).toBe(true);
+		expect(get(timelineTracks)).toEqual([]);
+		expect(get(selectedElement)).toEqual({
+			elementId: 'prior',
+			elementType: MediaType.Image
+		});
+
+		expect(timelineHistory.redo()).toBe(true);
+		expect(get(timelineTracks)).toBe(createdTracks);
+		expect(get(selectedElement)).toEqual(createdSelection);
+	});
+});
+
 describe('nudgeSelectedTimelineElement', () => {
 	it('moves the selected element by 50ms in open space', () => {
 		setTrack([makeElement('selected', 500)]);
-		selectedElement.set({ elementId: 'selected', mediaType: MediaType.Image });
+		selectedElement.set({ elementId: 'selected', elementType: MediaType.Image });
 
 		nudgeSelectedTimelineElement('right');
 
@@ -152,6 +222,19 @@ describe('nudgeSelectedTimelineElement', () => {
 });
 
 describe('shared timeline editing actions', () => {
+	it('deletes a clip by id while preserving another selection through undo and redo', () => {
+		setTrack([makeElement('first', 0), makeElement('second', 1000)]);
+		selectedElement.set({ elementId: 'first', elementType: MediaType.Image });
+		expect(deleteTimelineElement('missing')).toBe(false);
+		expect(deleteTimelineElement('second')).toBe(true);
+		expect(get(timelineTracks)[0].elements.map((el) => el.elementId)).toEqual(['first']);
+		expect(get(selectedElement).elementId).toBe('first');
+		expect(timelineHistory.undo()).toBe(true);
+		expect(get(timelineTracks)[0].elements).toHaveLength(2);
+		expect(timelineHistory.redo()).toBe(true);
+		expect(get(selectedElement).elementId).toBe('first');
+	});
+
 	it('deletes the selected element and clears selection', () => {
 		setTrack([makeElement('first', 0), makeElement('selected', 1000)]);
 		selectedElement.set({ elementId: 'selected' });
@@ -164,7 +247,7 @@ describe('shared timeline editing actions', () => {
 
 	it('undoes deletion with the original selection', () => {
 		setTrack([makeElement('first', 0), makeElement('selected', 1000)]);
-		selectedElement.set({ elementId: 'selected', mediaType: MediaType.Image });
+		selectedElement.set({ elementId: 'selected', elementType: MediaType.Image });
 
 		deleteSelectedTimelineElement();
 		timelineHistory.undo();
@@ -175,7 +258,7 @@ describe('shared timeline editing actions', () => {
 		]);
 		expect(get(selectedElement)).toEqual({
 			elementId: 'selected',
-			mediaType: MediaType.Image
+			elementType: MediaType.Image
 		});
 	});
 
@@ -201,6 +284,29 @@ describe('shared timeline editing actions', () => {
 		expect(elements).toHaveLength(2);
 		expect(elements.map((element) => element.duration)).toEqual([1000, 1000]);
 		expect(elements[1].playbackStartTime).toBe(1000);
+	});
+
+	it('splits text without writing source trim values', () => {
+		const text: ITextTimelineElement = {
+			elementId: 'selected',
+			type: TEXT_ELEMENT_TYPE,
+			duration: 2000,
+			maxDuration: undefined,
+			playbackStartTime: 0,
+			trimFromStart: 0,
+			trimFromEnd: 0,
+			settings: getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
+		};
+		setTrack([text]);
+		selectedElement.set({ elementId: 'selected', elementType: TEXT_ELEMENT_TYPE });
+		currentPlaybackTime.set(750);
+
+		splitSelectedTimelineElement();
+
+		const elements = get(timelineTracks)[0].elements;
+		expect(elements.map((element) => element.duration)).toEqual([750, 1250]);
+		expect(elements.map((element) => element.trimFromStart)).toEqual([0, 0]);
+		expect(elements.map((element) => element.trimFromEnd)).toEqual([0, 0]);
 	});
 
 	it('does not split at an invalid playhead position or during playback', () => {

@@ -264,7 +264,9 @@ function isShortcutBlockedForTarget(event: KeyboardShortcutEvent): boolean {
 
 	// focused controls keep only the keys used for native activation or navigation
 	if (event.key === ' ') {
-		return tagName === 'a' || tagName === 'button' || interactiveRoles.has(role);
+		return (
+			tagName === 'a' || tagName === 'button' || tagName === 'summary' || interactiveRoles.has(role)
+		);
 	}
 
 	return event.key.startsWith('Arrow') && arrowNavigationRoles.has(role);

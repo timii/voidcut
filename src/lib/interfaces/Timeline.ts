@@ -2,21 +2,38 @@ import type { DragEventData } from '@neodrag/svelte';
 import type { MediaType } from './Media';
 import type { PreviewAspectRatio } from './Player';
 
-export interface ITimelineElement {
+export const TEXT_ELEMENT_TYPE = 'TEXT' as const;
+
+export type TimelineElementType = MediaType | typeof TEXT_ELEMENT_TYPE;
+export type TextAlignment = 'left' | 'center' | 'right';
+export type TextCase = 'normal' | 'capitalize' | 'uppercase';
+
+interface ITimelineElementBase {
 	elementId: string; // unique id of timeline element
+	duration: number; // current duration in milliseconds (can be different after element has been resized)
+	maxDuration: number | undefined; // maximum duration in milliseconds (if undefined the element can be resized as much as the user wants to)
+	playbackStartTime: number; // time on timeline where element starts in miliseconds
+	trimFromStart: number; // how much is trimmed from the start in milliseconds
+	trimFromEnd: number; // how much is trimmed from the end in milliseconds
+}
+
+export interface IMediaTimelineElement extends ITimelineElementBase {
 	mediaId: string; // unique id of media
 	mediaName: string; // name of media
 	mediaImage: string; // preview image of the media
 	timelineImage?: string; // image used in the timeline element
 	timelineFrames?: string[]; // frames used in the timeline element for video filmstrips
 	type: MediaType; // enum type of element
-	duration: number; // current duration in milliseconds (can be different after element has been resized)
-	maxDuration: number | undefined; // maximum duration in milliseconds (if undefined the element can be resized as much as the user wants to)
-	playbackStartTime: number; // time on timeline where element starts in miliseconds
-	trimFromStart: number; // how much is trimmed from the start in milliseconds
-	trimFromEnd: number; // how much is trimmed from the end in milliseconds
-	settings: TimelineElementSettings; // editable settings applied to the element in preview and export
+	settings: MediaTimelineElementSettings; // editable settings applied to the element in preview and export
 }
+
+export interface ITextTimelineElement extends ITimelineElementBase {
+	type: typeof TEXT_ELEMENT_TYPE;
+	maxDuration: undefined;
+	settings: ITextTimelineElementSettings;
+}
+
+export type ITimelineElement = IMediaTimelineElement | ITextTimelineElement;
 
 export interface IAudioTimelineElementSettings {
 	volume: number;
@@ -43,10 +60,32 @@ export interface IImageTimelineElementSettings {
 	cropAspectRatio?: PreviewAspectRatio;
 }
 
-export type TimelineElementSettings =
+export interface ITextTimelineElementSettings {
+	text: string;
+	fontSize: number;
+	fontWeight: number;
+	lineHeight: number;
+	letterSpacing: number;
+	textAlign: TextAlignment;
+	underline: boolean;
+	italic: boolean;
+	textCase: TextCase;
+	textColor: string;
+	backgroundColor: string | null;
+	borderRadius: number;
+	opacity: number;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+export type MediaTimelineElementSettings =
 	| IAudioTimelineElementSettings
 	| IVideoTimelineElementSettings
 	| IImageTimelineElementSettings;
+
+export type TimelineElementSettings = MediaTimelineElementSettings | ITextTimelineElementSettings;
 
 export type TimelineElementSpeed = 0.5 | 0.75 | 1 | 1.25 | 1.5 | 2;
 export type TimelineElementScaleMode = 'fit' | 'fill' | 'crop';
@@ -103,7 +142,7 @@ export interface ITimelineElementResizeData {
 
 export interface ISelectedElement {
 	elementId: string; // the elementId of the selected element
-	mediaType?: MediaType; // what type of media the selected element is
+	elementType?: TimelineElementType; // what type of timeline element is selected
 }
 
 export interface ITimelineElementIndeces {

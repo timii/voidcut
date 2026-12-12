@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { ITimelineElement } from '$lib/interfaces/Timeline';
+	import type { IMediaTimelineElement } from '$lib/interfaces/Timeline';
 	import { CONSTS } from '$lib/utils/consts';
 
-	export let element: ITimelineElement;
+	export let element: IMediaTimelineElement;
 	export let fullWidth: number;
 	export let leftTrim: number;
 

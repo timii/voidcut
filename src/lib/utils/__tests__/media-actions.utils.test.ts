@@ -1,10 +1,12 @@
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MediaType, type IMedia } from '$lib/interfaces/Media';
-import type { ITimelineElement } from '$lib/interfaces/Timeline';
+import type { ITextTimelineElement, ITimelineElement } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import { availableMedia, selectedElement, timelineTracks } from '../../../stores/store';
 import { deleteMediaFromProject } from '../media-actions.utils';
 import { timelineHistory } from '../timeline-history.utils';
+import { getDefaultTimelineElementSettings } from '../timeline-settings.utils';
 
 const media: IMedia = {
 	mediaId: 'media',
@@ -32,7 +34,7 @@ const element: ITimelineElement = {
 beforeEach(() => {
 	availableMedia.set([media]);
 	timelineTracks.set([{ trackId: 'track', elements: [element] }]);
-	selectedElement.set({ elementId: element.elementId, mediaType: MediaType.Image });
+	selectedElement.set({ elementId: element.elementId, elementType: MediaType.Image });
 	timelineHistory.reset();
 });
 
@@ -43,7 +45,25 @@ describe('deleteMediaFromProject', () => {
 		expect(deleteMediaFromProject(media.mediaId)).toBe(true);
 		expect(get(availableMedia)).toEqual([]);
 		expect(get(timelineTracks)).toEqual([]);
-		expect(get(selectedElement)).toEqual({ elementId: '', mediaType: undefined });
+		expect(get(selectedElement)).toEqual({ elementId: '', elementType: undefined });
 		expect(timelineHistory.undo()).toBe(false);
+	});
+
+	it('preserves text elements on a mixed track', () => {
+		const text: ITextTimelineElement = {
+			elementId: 'text',
+			type: TEXT_ELEMENT_TYPE,
+			duration: 1000,
+			maxDuration: undefined,
+			playbackStartTime: 1000,
+			trimFromStart: 0,
+			trimFromEnd: 0,
+			settings: getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
+		};
+		timelineTracks.set([{ trackId: 'track', elements: [element, text] }]);
+
+		deleteMediaFromProject(media.mediaId);
+
+		expect(get(timelineTracks)).toEqual([{ trackId: 'track', elements: [text] }]);
 	});
 });

@@ -3,11 +3,11 @@
 export default {
   content: ['./src/**/*.{html,js,svelte,ts}'],
   theme: {
-    fontSize: {
-      xxxs: '9px',
-      xxs: '10px'
-    },
     extend: {
+      fontSize: {
+        xxxs: '9px',
+        xxs: '10px'
+      },
       backgroundImage: {
         // custom background stripes
         "hover-stipes": "repeating-linear-gradient(45deg,#0284c733,#0284c733 10px,#01517933 10px,#01517933 20px)",
@@ -42,6 +42,9 @@ export default {
         "background-timeline-row-element": "#414149",
         "background-timeline-row-element-hover": "#0369a1", // dark accent color
         "background-timeline-row-element-audio": "#cc7000", // complementary accent color
+        "background-timeline-text": "#514261",
+        "background-timeline-text-hover": "#635075",
+        "timeline-text-outline": "#d3bafa",
         "background-timeline-divider": "#0369a1", // dark accent color
         "background-media-pool-element": "#cc7000", // complementary accent color
         "background-media-pool-time": "#151519",
@@ -62,7 +65,7 @@ export default {
         // text colors
         "text-color": '#c2c2c2',
         "text-highlight": '#dfdfdf',
-        "text-info": '#6b7280',
+        "text-info": '#a6a6b4',
         "text-button": '#151519',
         "text-button-hover": '#0E0E11',
         "text-media-pool-time": "#aeaeae",

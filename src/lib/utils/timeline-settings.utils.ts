@@ -3,13 +3,20 @@ import { PreviewAspectRatio } from '$lib/interfaces/Player';
 import type {
 	IAudioTimelineElementSettings,
 	IImageTimelineElementSettings,
+	IMediaTimelineElement,
+	MediaTimelineElementSettings,
 	ITimelineElement,
 	ITimelineTrack,
+	ITextTimelineElementSettings,
 	IVideoTimelineElementSettings,
+	TextAlignment,
+	TextCase,
+	TimelineElementType,
 	TimelineElementScaleMode,
 	TimelineElementSettings,
 	TimelineElementSpeed
 } from '$lib/interfaces/Timeline';
+import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
 import { CONSTS } from './consts';
 
 export const TIMELINE_SPEED_PRESETS: TimelineElementSpeed[] = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -18,9 +25,41 @@ export const IMAGE_DURATION_PRESETS_MS = [1000, 3000, 5000, 10000];
 export const MAX_VOLUME = 2;
 export const MIN_SETTING_VALUE = 0;
 export const MAX_OPACITY = 1;
+export const MIN_TEXT_GEOMETRY = 0.02;
 
-export function getDefaultTimelineElementSettings(type: MediaType): TimelineElementSettings {
+const DEFAULT_TEXT_SETTINGS: ITextTimelineElementSettings = {
+	text: 'Text',
+	fontSize: 64,
+	fontWeight: 500,
+	lineHeight: 1.2,
+	letterSpacing: 0,
+	textAlign: 'center',
+	underline: false,
+	italic: false,
+	textCase: 'normal',
+	textColor: '#ffffff',
+	backgroundColor: null,
+	borderRadius: 0,
+	opacity: 1,
+	x: 0.25,
+	y: 0.4,
+	width: 0.5,
+	height: 0.2
+};
+
+export function getDefaultTimelineElementSettings(type: MediaType): MediaTimelineElementSettings;
+export function getDefaultTimelineElementSettings(
+	type: typeof TEXT_ELEMENT_TYPE
+): ITextTimelineElementSettings;
+export function getDefaultTimelineElementSettings(
+	type: TimelineElementType
+): TimelineElementSettings;
+export function getDefaultTimelineElementSettings(
+	type: TimelineElementType
+): TimelineElementSettings {
 	switch (type) {
+		case TEXT_ELEMENT_TYPE:
+			return { ...DEFAULT_TEXT_SETTINGS };
 		case MediaType.Audio:
 			return {
 				volume: 1,
@@ -49,10 +88,25 @@ export function getDefaultTimelineElementSettings(type: MediaType): TimelineElem
 }
 
 export function normalizeTimelineElementSettings(
+	element: IMediaTimelineElement
+): MediaTimelineElementSettings;
+export function normalizeTimelineElementSettings(
+	element: Extract<ITimelineElement, { type: typeof TEXT_ELEMENT_TYPE }>
+): ITextTimelineElementSettings;
+export function normalizeTimelineElementSettings(
+	element: ITimelineElement
+): TimelineElementSettings;
+export function normalizeTimelineElementSettings(
 	element: ITimelineElement
 ): TimelineElementSettings {
 	const existingSettings = element.settings as Partial<TimelineElementSettings> | undefined;
 	const defaults = getDefaultTimelineElementSettings(element.type);
+
+	if (element.type === TEXT_ELEMENT_TYPE) {
+		return normalizeTextSettings(
+			existingSettings as Partial<ITextTimelineElementSettings> | undefined
+		);
+	}
 
 	if (element.type === MediaType.Audio) {
 		const settings = existingSettings as Partial<IAudioTimelineElementSettings> | undefined;
@@ -89,10 +143,10 @@ export function normalizeTimelineElementSettings(
 }
 
 export function normalizeTimelineElement(element: ITimelineElement): ITimelineElement {
-	return {
-		...element,
-		settings: normalizeTimelineElementSettings(element)
-	};
+	if (element.type === TEXT_ELEMENT_TYPE) {
+		return { ...element, settings: normalizeTimelineElementSettings(element) };
+	}
+	return { ...element, settings: normalizeTimelineElementSettings(element) };
 }
 
 export function normalizeTimelineTracks(tracks: ITimelineTrack[]): ITimelineTrack[] {
@@ -103,7 +157,7 @@ export function normalizeTimelineTracks(tracks: ITimelineTrack[]): ITimelineTrac
 }
 
 export function getTimelineElementSpeed(element: ITimelineElement): TimelineElementSpeed {
-	if (element.type === MediaType.Image) {
+	if (element.type === MediaType.Image || element.type === TEXT_ELEMENT_TYPE) {
 		return 1;
 	}
 
@@ -113,8 +167,12 @@ export function getTimelineElementSpeed(element: ITimelineElement): TimelineElem
 	return settings.speed;
 }
 
+export function elementUsesSourceTiming(element: ITimelineElement): boolean {
+	return element.type === MediaType.Audio || element.type === MediaType.Video;
+}
+
 export function getSourceSegmentDuration(element: ITimelineElement): number {
-	if (element.type === MediaType.Image) {
+	if (element.type === MediaType.Image || element.type === TEXT_ELEMENT_TYPE) {
 		return element.duration;
 	}
 
@@ -170,11 +228,8 @@ export function clampNumber(
 	max: number,
 	fallback: number
 ): number {
-	if (value === undefined || Number.isNaN(value)) {
-		return fallback;
-	}
-
-	return Math.max(min, Math.min(max, value));
+	const normalized = value === undefined || !Number.isFinite(value) ? fallback : value;
+	return Math.max(min, Math.min(max, normalized));
 }
 
 function normalizeSpeed(value: number | undefined): TimelineElementSpeed {
@@ -207,4 +262,59 @@ function normalizeScaleSettings(
 
 function isPreviewAspectRatio(value: unknown): value is PreviewAspectRatio {
 	return Object.values(PreviewAspectRatio).some((aspectRatio) => aspectRatio === value);
+}
+
+function normalizeTextSettings(
+	settings: Partial<ITextTimelineElementSettings> | undefined
+): ITextTimelineElementSettings {
+	const width = clampNumber(settings?.width, MIN_TEXT_GEOMETRY, 1, DEFAULT_TEXT_SETTINGS.width);
+	const height = clampNumber(settings?.height, MIN_TEXT_GEOMETRY, 1, DEFAULT_TEXT_SETTINGS.height);
+
+	return {
+		text: typeof settings?.text === 'string' ? settings.text : DEFAULT_TEXT_SETTINGS.text,
+		fontSize: clampNumber(settings?.fontSize, 8, 300, DEFAULT_TEXT_SETTINGS.fontSize),
+		fontWeight: normalizeFontWeight(settings?.fontWeight),
+		lineHeight: clampNumber(settings?.lineHeight, 0.8, 3, DEFAULT_TEXT_SETTINGS.lineHeight),
+		letterSpacing: clampNumber(
+			settings?.letterSpacing,
+			-20,
+			100,
+			DEFAULT_TEXT_SETTINGS.letterSpacing
+		),
+		textAlign: normalizeTextAlignment(settings?.textAlign),
+		underline: typeof settings?.underline === 'boolean' ? settings.underline : false,
+		italic: typeof settings?.italic === 'boolean' ? settings.italic : false,
+		textCase: normalizeTextCase(settings?.textCase),
+		textColor:
+			typeof settings?.textColor === 'string'
+				? settings.textColor
+				: DEFAULT_TEXT_SETTINGS.textColor,
+		backgroundColor:
+			typeof settings?.backgroundColor === 'string' || settings?.backgroundColor === null
+				? settings.backgroundColor
+				: null,
+		borderRadius: Math.max(0, finiteNumber(settings?.borderRadius, 0)),
+		opacity: clampNumber(settings?.opacity, 0, 1, DEFAULT_TEXT_SETTINGS.opacity),
+		x: clampNumber(settings?.x, 0, 1 - width, DEFAULT_TEXT_SETTINGS.x),
+		y: clampNumber(settings?.y, 0, 1 - height, DEFAULT_TEXT_SETTINGS.y),
+		width,
+		height
+	};
+}
+
+function finiteNumber(value: number | undefined, fallback: number): number {
+	return value === undefined || !Number.isFinite(value) ? fallback : value;
+}
+
+function normalizeFontWeight(value: number | undefined): number {
+	const clamped = clampNumber(value, 100, 900, DEFAULT_TEXT_SETTINGS.fontWeight);
+	return Math.round(clamped / 100) * 100;
+}
+
+function normalizeTextAlignment(value: unknown): TextAlignment {
+	return value === 'left' || value === 'right' || value === 'center' ? value : 'center';
+}
+
+function normalizeTextCase(value: unknown): TextCase {
+	return value === 'capitalize' || value === 'uppercase' || value === 'normal' ? value : 'normal';
 }
