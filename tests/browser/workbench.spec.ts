@@ -9,12 +9,20 @@ test.beforeEach(async ({ page }) => {
 test('reject a script from the picker and allow a new upload', async ({ page }) => {
 	const input = page.locator('#media-upload');
 	await input.setInputFiles('tailwind.config.js');
-	await expect(page.getByRole('button', { name: 'Upload Media' })).toBeVisible();
-	await expect(page.getByRole('alert')).toContainText('tailwind.config.js');
+	const notice = page.getByRole('alert');
+	await expect(notice).toBeInViewport({ ratio: 1 });
+	await expect(notice).toContainText('File skipped');
+	await expect(notice).toContainText('tailwind.config.js');
+	await expect(page.getByText('No media yet.')).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Upload Media' })).toBeInViewport();
 	await expect(page.locator('.element-container')).toHaveCount(0);
 	await expect(input).toHaveValue('');
+	await notice.getByRole('button', { name: 'Dismiss import message' }).press('Enter');
+	await expect(page.getByText('No media yet.')).toBeVisible();
+	await input.setInputFiles('tailwind.config.js');
+	await expect(notice).toBeVisible();
 	await input.setInputFiles('static/icon-accent-favicon-96.png');
-	await expect(page.getByRole('alert')).toBeHidden();
+	await expect(notice).toBeHidden();
 	await expect(page.locator('.media[draggable=true]')).toHaveCount(1);
 });
 
@@ -34,7 +42,12 @@ test('keep valid items from a drop with unsupported and unreadable files', async
 		dataTransfer.items.add(new File([png], 'valid.png', { type: 'image/png' }));
 		pool.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true }));
 	});
-	await expect(page.getByRole('alert')).toContainText('5 files');
+	const notice = page.getByRole('alert');
+	await expect(notice).toContainText('5 files skipped');
+	await expect(notice).toBeInViewport({ ratio: 1 });
+	await expect(page.locator('.media')).toBeInViewport();
+	await notice.getByRole('button', { name: 'Dismiss import message' }).click();
+	await expect(notice).toBeHidden();
 	await expect(page.locator('.element-container')).toHaveCount(1);
 	await expect(page.locator('.element-container')).toContainText('valid.png');
 	await expect(page.locator('.media[draggable=true]')).toHaveCount(1);
