@@ -178,7 +178,7 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 		overflow-wrap: anywhere;
-		font-size: 15px;
+		font-size: 14px;
 		line-height: 20px;
 		font-weight: 600;
 		color: theme(colors.text-highlight);

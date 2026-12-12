@@ -1,3 +1,9 @@
+<script context="module" lang="ts">
+	import { writable } from 'svelte/store';
+
+	const recentColors = writable<string[]>([]);
+</script>
+
 <script lang="ts">
 	import { createEventDispatcher, onMount, tick } from 'svelte';
 	import { getPopoverPosition } from '$lib/utils/popover-position.utils';
@@ -29,6 +35,50 @@
 	let invalid = false;
 	let pointerId: number | null = null;
 	let dragging = false;
+	let pendingColor: string | null = null;
+	let sampler: AbortController | undefined;
+	let sampleError = false;
+	const EyeDropper =
+		typeof window === 'undefined'
+			? undefined
+			: (
+					window as Window & {
+						EyeDropper?: new () => {
+							open(options: { signal: AbortSignal }): Promise<{ sRGBHex: string }>;
+						};
+					}
+			  ).EyeDropper;
+
+	async function sampleColor() {
+		if (!EyeDropper || sampler) return;
+		sampleError = false;
+		const controller = new AbortController();
+		sampler = controller;
+		try {
+			const { sRGBHex } = await new EyeDropper().open({ signal: controller.signal });
+			if (!controller.signal.aborted) pick(sRGBHex.toLowerCase());
+		} catch (error) {
+			if (
+				!controller.signal.aborted &&
+				!(error instanceof DOMException && error.name === 'AbortError')
+			) {
+				sampleError = true;
+			}
+		} finally {
+			sampler = undefined;
+		}
+	}
+
+	function rememberColor() {
+		// keep only the final custom color, not every step of a spectrum drag
+		const color = pendingColor;
+		pendingColor = null;
+		if (color && !presets.some(([, preset]) => preset === color)) {
+			recentColors.update((colors) =>
+				[color, ...colors.filter((item) => item !== color)].slice(0, 7)
+			);
+		}
+	}
 
 	$: {
 		draft = value?.toUpperCase() ?? '';
@@ -42,12 +92,15 @@
 	async function beforeToggle(event: Event) {
 		open = (event as ToggleEvent).newState === 'open';
 		if (open) {
+			sampleError = false;
 			draft = value?.toUpperCase() ?? '';
 			invalid = false;
 			// measure after the browser moves the panel into the top layer
 			await tick();
 			positionPanel();
 		} else {
+			sampler?.abort();
+			rememberColor();
 			finishDrag();
 		}
 	}
@@ -77,6 +130,8 @@
 		visibility.observe(trigger);
 		node.addEventListener('beforetoggle', beforeToggle);
 		return () => {
+			sampler?.abort();
+			rememberColor();
 			size.disconnect();
 			visibility.disconnect();
 			node.removeEventListener('beforetoggle', beforeToggle);
@@ -87,6 +142,7 @@
 		draft = color?.toUpperCase() ?? '';
 		invalid = false;
 		if (color === value) return;
+		pendingColor = color;
 		if (color === null) dispatch('clear');
 		else dispatch('change', color);
 	}
@@ -175,9 +231,10 @@
 			on:keydown={handleSpectrumKey}
 			on:color-changed={updateSpectrum}
 		></hex-color-picker>
-		<label class="hex">
-			Hex
+		<div class="hex">
+			<label for={allowNone ? 'background-hex' : 'foreground-hex'}>Hex</label>
 			<input
+				id={allowNone ? 'background-hex' : 'foreground-hex'}
 				aria-label={label + ' hex'}
 				aria-invalid={invalid}
 				bind:value={draft}
@@ -190,7 +247,33 @@
 					if (event.key === 'Enter') commitHex();
 				}}
 			/>
-		</label>
+			{#if EyeDropper}
+				<button
+					type="button"
+					class="sample"
+					title="Pick a color from the screen"
+					aria-label="Eyedropper"
+					on:click={sampleColor}
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="m14 5 2-2a3 3 0 0 1 4 4l-3 3M10 5l9 9M12 7l-9 9-1 5 5-1 9-9" />
+					</svg>
+				</button>
+			{/if}
+		</div>
+		{#if sampleError}<span class="error" role="alert"
+				>Couldn’t sample the screen. Try again or enter a hex color.</span
+			>{/if}
 		{#if invalid}
 			<span class="error" role="alert">Enter 3 or 6 hex digits.</span>
 		{/if}
@@ -212,11 +295,29 @@
 					style:background-color={color}
 					aria-label={name}
 					title={name}
-					aria-pressed={value === color}
+					aria-pressed={value?.toLowerCase() === color}
 					on:click={() => pick(color)}
 				></button>
 			{/each}
 		</div>
+		{#if $recentColors.length}
+			<div class="recent">
+				<span>Recent</span>
+				<div class="presets" role="group" aria-label="Recent colors">
+					{#each $recentColors as color (color)}
+						<button
+							type="button"
+							class="swatch"
+							style:background-color={color}
+							aria-label={color.toUpperCase()}
+							title={color.toUpperCase()}
+							aria-pressed={value?.toLowerCase() === color}
+							on:click={() => pick(color)}
+						></button>
+					{/each}
+				</div>
+			</div>
+		{/if}
 	</div>
 </div>
 
@@ -232,7 +333,7 @@
 	.color-row {
 		flex-wrap: wrap;
 		justify-content: space-between;
-		font-weight: 600;
+		font-weight: 500;
 	}
 	.chip,
 	.hex input {
@@ -245,7 +346,8 @@
 			monospace;
 	}
 	.chip {
-		min-width: 110px;
+		width: 110px;
+		height: 30px;
 	}
 	.chevron {
 		width: 6px;
@@ -285,6 +387,15 @@
 		height: 134px;
 		gap: 12px;
 	}
+	/* leave the workbench tabs reachable when recent colors add a row */
+	@media (max-height: 760px) {
+		.panel:has(.recent) {
+			gap: 8px;
+		}
+		.panel:has(.recent) hex-color-picker {
+			height: 98px;
+		}
+	}
 	hex-color-picker::part(saturation) {
 		border: 0;
 		border-radius: 4px;
@@ -323,6 +434,22 @@
 	.presets {
 		flex-wrap: wrap;
 	}
+	.recent {
+		display: grid;
+		gap: 6px;
+		color: theme(colors.text-info);
+		font-size: 12px;
+	}
+	.sample {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		border-radius: 4px;
+	}
+	.sample:hover {
+		background: theme(colors.background-icon-button);
+	}
 	.swatch {
 		width: 18px;
 		height: 18px;
@@ -338,6 +465,17 @@
 		box-shadow:
 			0 0 0 2px theme(colors.background-color),
 			0 0 0 3px theme(colors.text-highlight);
+	}
+	.swatch[aria-pressed='true']:not(.empty)::after {
+		content: '';
+		display: block;
+		width: 6px;
+		height: 11px;
+		margin: -3px auto 0;
+		border: solid white;
+		border-width: 0 2px 2px 0;
+		transform: rotate(45deg);
+		filter: drop-shadow(0 1px 1px #000) drop-shadow(0 0 1px #000);
 	}
 	.empty {
 		background: linear-gradient(-45deg, transparent 45%, #fb7185 46% 54%, transparent 55%);

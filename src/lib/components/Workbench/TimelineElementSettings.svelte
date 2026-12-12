@@ -8,7 +8,6 @@
 		ITimelineElement,
 		ITimelineTrack,
 		IVideoTimelineElementSettings,
-		TimelineElementType,
 		TimelineElementScaleMode,
 		TimelineElementSpeed
 	} from '$lib/interfaces/Timeline';
@@ -29,12 +28,15 @@
 		normalizeTimelineElementSettings
 	} from '$lib/utils/timeline-settings.utils';
 	import { formatTime } from '$lib/utils/time.utils';
-	import { runTimelineEdit, timelineHistory } from '$lib/utils/timeline-history.utils';
+	import { runTimelineEdit } from '$lib/utils/timeline-history.utils';
 	import {
 		getDisplayedScaleMode,
 		MEDIA_CROP_ASPECT_RATIO_PRESETS
 	} from '$lib/utils/media-transform.utils';
-	import { getTimelineTextLabel, replaceTextElementSettings } from '$lib/utils/text-overlay.utils';
+	import { replaceTextElementSettings } from '$lib/utils/text-overlay.utils';
+	import InspectorHeader from './InspectorHeader.svelte';
+	import RangeInput from './RangeInput.svelte';
+	import ToggleGroup from './ToggleGroup.svelte';
 	import TextElementSettings from './TextElementSettings.svelte';
 
 	const dispatch = createEventDispatcher<{ close: undefined }>();
@@ -63,21 +65,6 @@
 		}
 
 		return undefined;
-	}
-
-	function formatMediaType(type: TimelineElementType): string {
-		const lowercaseType = type.toLowerCase();
-		return lowercaseType.charAt(0).toUpperCase() + lowercaseType.slice(1);
-	}
-
-	function getElementName(element: ITimelineElement): string {
-		return element.type === TEXT_ELEMENT_TYPE
-			? getTimelineTextLabel(element.settings.text, element.settings.textCase)
-			: element.mediaName;
-	}
-
-	function numberFromEvent(e: Event): number {
-		return +(e.currentTarget as HTMLInputElement).value;
 	}
 
 	function updateSelectedElement(
@@ -124,31 +111,6 @@
 				});
 			})
 		);
-	}
-
-	function historyRange(node: HTMLInputElement) {
-		const begin = () => timelineHistory.begin();
-		const commit = () => timelineHistory.commit();
-		const cancel = () => timelineHistory.cancel();
-
-		node.addEventListener('pointerdown', begin);
-		node.addEventListener('keydown', begin);
-		node.addEventListener('keyup', commit);
-		node.addEventListener('blur', commit);
-		window.addEventListener('pointerup', commit);
-		node.addEventListener('pointercancel', cancel);
-
-		return {
-			destroy: () => {
-				node.removeEventListener('pointerdown', begin);
-				node.removeEventListener('keydown', begin);
-				node.removeEventListener('keyup', commit);
-				node.removeEventListener('blur', commit);
-				window.removeEventListener('pointerup', commit);
-				node.removeEventListener('pointercancel', cancel);
-				return true;
-			}
-		};
 	}
 
 	function updateAudioSetting(
@@ -285,9 +247,10 @@
 			warning = '';
 			runTimelineEdit(() =>
 				timelineTracks.update((tracks) =>
-					replaceTextElementSettings(tracks, selectedData!.element.elementId, () =>
-						getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE)
-					)
+					replaceTextElementSettings(tracks, selectedData!.element.elementId, (settings) => ({
+						...getDefaultTimelineElementSettings(TEXT_ELEMENT_TYPE),
+						text: settings.text
+					}))
 				)
 			);
 			return;
@@ -341,24 +304,14 @@
 	}
 </script>
 
-<div class="h-full bg-background-highlight rounded-r-xl p-4 overflow-y-auto">
+<div class="inspector">
 	{#if selectedData}
-		<div class="flex flex-col gap-4 text-text-color text-sm">
-			<div class="flex items-start justify-between gap-3">
-				<div class="min-w-0">
-					<div class="font-semibold truncate">{getElementName(selectedData.element)}</div>
-					<div class="text-text-info text-xs mt-1">
-						{formatMediaType(selectedData.element.type)} - {formatTime(
-							selectedData.element.duration
-						)}
-					</div>
-				</div>
-				<div class="flex gap-2">
-					<button class="action-button" on:click={resetSettings}>Reset</button>
-					<button class="action-button" on:click={() => dispatch('close')}>Close</button>
-				</div>
-			</div>
-
+		<InspectorHeader
+			element={selectedData.element}
+			on:reset={resetSettings}
+			on:close={() => dispatch('close')}
+		/>
+		<div class="inspector-content">
 			{#if warning}
 				<div class="text-xs text-accent-color border border-accent-color rounded p-2">
 					{warning}
@@ -369,76 +322,59 @@
 				<TextElementSettings element={selectedData.element}></TextElementSettings>
 			{:else if selectedData.element.type === MediaType.Audio}
 				{@const settings = getAudioSettings(selectedData.element)}
-				<div class="setting-row">
-					<label for="audio-volume">Volume</label>
-					<span>{Math.round(settings.volume * 100)}%</span>
-					<input
-						use:historyRange
-						id="audio-volume"
-						type="range"
-						min="0"
-						max={MAX_VOLUME * 100}
-						step="5"
-						value={settings.volume * 100}
-						on:input={(e) =>
-							updateAudioSetting((prev) => ({
-								...prev,
-								volume: clampNumber(numberFromEvent(e) / 100, 0, MAX_VOLUME, 1)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="audio-volume"
+					label="Volume"
+					displayValue={Math.round(settings.volume * 100) + '%'}
+					max={MAX_VOLUME * 100}
+					step={5}
+					value={settings.volume * 100}
+					onInput={(value) =>
+						updateAudioSetting((prev) => ({
+							...prev,
+							volume: clampNumber(value / 100, 0, MAX_VOLUME, 1)
+						}))}
+				/>
 
-				<div class="setting-row">
-					<label for="audio-fade-in">Fade In</label>
-					<span>{formatTime(settings.fadeInMs)}</span>
-					<input
-						use:historyRange
-						id="audio-fade-in"
-						type="range"
-						min="0"
-						max={selectedData.element.duration}
-						step="100"
-						value={settings.fadeInMs}
-						on:input={(e) =>
-							updateAudioSetting((prev, element) => ({
-								...prev,
-								fadeInMs: clampFade(numberFromEvent(e), element.duration)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="audio-fade-in"
+					label="Fade In"
+					displayValue={formatTime(settings.fadeInMs)}
+					max={selectedData.element.duration}
+					step={100}
+					value={settings.fadeInMs}
+					onInput={(value) =>
+						updateAudioSetting((prev, element) => ({
+							...prev,
+							fadeInMs: clampFade(value, element.duration)
+						}))}
+				/>
 
-				<div class="setting-row">
-					<label for="audio-fade-out">Fade Out</label>
-					<span>{formatTime(settings.fadeOutMs)}</span>
-					<input
-						use:historyRange
-						id="audio-fade-out"
-						type="range"
-						min="0"
-						max={selectedData.element.duration}
-						step="100"
-						value={settings.fadeOutMs}
-						on:input={(e) =>
-							updateAudioSetting((prev, element) => ({
-								...prev,
-								fadeOutMs: clampFade(numberFromEvent(e), element.duration)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="audio-fade-out"
+					label="Fade Out"
+					displayValue={formatTime(settings.fadeOutMs)}
+					max={selectedData.element.duration}
+					step={100}
+					value={settings.fadeOutMs}
+					onInput={(value) =>
+						updateAudioSetting((prev, element) => ({
+							...prev,
+							fadeOutMs: clampFade(value, element.duration)
+						}))}
+				/>
 
 				<div class="setting-group">
 					<div class="setting-label">Speed</div>
-					<div class="button-grid">
+					<ToggleGroup label="Speed">
 						{#each TIMELINE_SPEED_PRESETS as speed}
 							<button
-								class:active-button={settings.speed === speed}
-								class="preset-button"
-								on:click={() => updateSpeed(speed)}
+								type="button"
+								aria-pressed={settings.speed === speed}
+								on:click={() => updateSpeed(speed)}>{speed}x</button
 							>
-								{speed}x
-							</button>
 						{/each}
-					</div>
+					</ToggleGroup>
 				</div>
 			{:else if selectedData.element.type === MediaType.Video}
 				{@const settings = getVideoSettings(selectedData.element)}
@@ -520,58 +456,46 @@
 					</div>
 				</div>
 
-				<div class="setting-row">
-					<label for="video-volume">Volume</label>
-					<span>{Math.round(settings.volume * 100)}%</span>
-					<input
-						use:historyRange
-						id="video-volume"
-						type="range"
-						min="0"
-						max={MAX_VOLUME * 100}
-						step="5"
-						value={settings.volume * 100}
-						on:input={(e) =>
-							updateVideoSetting((prev) => ({
-								...prev,
-								volume: clampNumber(numberFromEvent(e) / 100, 0, MAX_VOLUME, 1)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="video-volume"
+					label="Volume"
+					displayValue={Math.round(settings.volume * 100) + '%'}
+					max={MAX_VOLUME * 100}
+					step={5}
+					value={settings.volume * 100}
+					onInput={(value) =>
+						updateVideoSetting((prev) => ({
+							...prev,
+							volume: clampNumber(value / 100, 0, MAX_VOLUME, 1)
+						}))}
+				/>
 
 				<div class="setting-group">
 					<div class="setting-label">Speed</div>
-					<div class="button-grid">
+					<ToggleGroup label="Speed">
 						{#each TIMELINE_SPEED_PRESETS as speed}
 							<button
-								class:active-button={settings.speed === speed}
-								class="preset-button"
-								on:click={() => updateSpeed(speed)}
+								type="button"
+								aria-pressed={settings.speed === speed}
+								on:click={() => updateSpeed(speed)}>{speed}x</button
 							>
-								{speed}x
-							</button>
 						{/each}
-					</div>
+					</ToggleGroup>
 				</div>
 
-				<div class="setting-row">
-					<label for="video-opacity">Opacity</label>
-					<span>{Math.round(settings.opacity * 100)}%</span>
-					<input
-						use:historyRange
-						id="video-opacity"
-						type="range"
-						min="0"
-						max={MAX_OPACITY * 100}
-						step="5"
-						value={settings.opacity * 100}
-						on:input={(e) =>
-							updateVideoSetting((prev) => ({
-								...prev,
-								opacity: clampNumber(numberFromEvent(e) / 100, 0, MAX_OPACITY, 1)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="video-opacity"
+					label="Opacity"
+					displayValue={Math.round(settings.opacity * 100) + '%'}
+					max={MAX_OPACITY * 100}
+					step={5}
+					value={settings.opacity * 100}
+					onInput={(value) =>
+						updateVideoSetting((prev) => ({
+							...prev,
+							opacity: clampNumber(value / 100, 0, MAX_OPACITY, 1)
+						}))}
+				/>
 			{:else if selectedData.element.type === MediaType.Image}
 				{@const settings = getImageSettings(selectedData.element)}
 				{@const displayedScaleMode = getDisplayedScaleMode(settings.scaleMode, cropOptionsOpen)}
@@ -652,24 +576,19 @@
 					</div>
 				</div>
 
-				<div class="setting-row">
-					<label for="image-opacity">Opacity</label>
-					<span>{Math.round(settings.opacity * 100)}%</span>
-					<input
-						use:historyRange
-						id="image-opacity"
-						type="range"
-						min="0"
-						max={MAX_OPACITY * 100}
-						step="5"
-						value={settings.opacity * 100}
-						on:input={(e) =>
-							updateImageSetting((prev) => ({
-								...prev,
-								opacity: clampNumber(numberFromEvent(e) / 100, 0, MAX_OPACITY, 1)
-							}))}
-					/>
-				</div>
+				<RangeInput
+					id="image-opacity"
+					label="Opacity"
+					displayValue={Math.round(settings.opacity * 100) + '%'}
+					max={MAX_OPACITY * 100}
+					step={5}
+					value={settings.opacity * 100}
+					onInput={(value) =>
+						updateImageSetting((prev) => ({
+							...prev,
+							opacity: clampNumber(value / 100, 0, MAX_OPACITY, 1)
+						}))}
+				/>
 
 				<div class="setting-group">
 					<div class="setting-label">Duration</div>
@@ -692,27 +611,39 @@
 </div>
 
 <style lang="postcss">
-	.setting-row {
-		display: grid;
-		grid-template-columns: 1fr auto;
+	.inspector {
+		color-scheme: dark;
+		container-type: inline-size;
+		height: 100%;
+		display: flex;
+		flex-direction: column;
 		gap: 8px;
-		align-items: center;
+		padding: 8px 16px 0;
+		font-size: 13px;
+		line-height: 18px;
 	}
-
-	.setting-row label,
-	.setting-label {
-		font-weight: 600;
+	.inspector-content {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		scrollbar-color: theme(colors.background-scrollbar-thumb) transparent;
+		margin-inline: -16px;
+		padding: 3px 16px 8px;
+		scroll-padding: 4px;
 	}
-
-	.setting-row span {
-		color: theme(colors.text-info);
-		font-size: 12px;
+	.inspector-content > :global(*) {
+		flex-shrink: 0;
 	}
-
-	.setting-row input {
-		grid-column: 1 / -1;
-		width: 100%;
-		accent-color: theme(colors.accent-color);
+	.inspector :global(:focus-visible:not(input[type='number'])) {
+		outline: 2px solid theme(colors.accent.300);
+		outline-offset: 1px;
+	}
+	@container (max-width: 190px) {
+		.inspector-content {
+			padding-inline: 10px;
+		}
 	}
 
 	.setting-group {
@@ -736,17 +667,7 @@
 		color: theme(colors.text-color);
 	}
 
-	.action-button {
-		border: 1px solid theme(colors.background-icon-button);
-		border-radius: 6px;
-		padding: 4px 8px;
-		font-size: 12px;
-		background: transparent;
-		color: theme(colors.text-color);
-	}
-
-	.preset-button:hover:not(:disabled),
-	.action-button:hover {
+	.preset-button:hover:not(:disabled) {
 		background: theme(colors.background-icon-button);
 		color: theme(colors.text-highlight);
 	}
@@ -760,5 +681,11 @@
 	.preset-button:disabled {
 		cursor: not-allowed;
 		opacity: 0.4;
+	}
+	@container (max-width: 230px) {
+		.button-grid,
+		.setting-group .grid {
+			grid-template-columns: repeat(auto-fit, minmax(min(78px, 100%), 1fr));
+		}
 	}
 </style>

@@ -578,6 +578,7 @@
 	data-element-row-index={rowIndex}
 	data-element-offset={element.playbackStartTime}
 	data-element-id={element.elementId}
+	title={element.type === TEXT_ELEMENT_TYPE ? textLabel : undefined}
 	use:draggable={{
 		position,
 		handle: '.timeline-row-element-drag-area' // the element area that is used for dragging the element
@@ -605,6 +606,9 @@
 			<div
 				class="h-full w-full overflow-hidden px-3 flex items-center text-xs font-medium text-text-highlight"
 			>
+				{#if elementWidth >= 148}
+					<span class="type-icon" aria-hidden="true">T</span>
+				{/if}
 				<span class="truncate">{textLabel}</span>
 			</div>
 		{:else if element.type === MediaType.Audio}
@@ -653,11 +657,23 @@
 
 <style lang="postcss">
 	.text-clip {
-		background-color: #514261;
+		background-color: theme(colors.background-timeline-text);
+	}
+
+	.text-clip:hover {
+		background-color: theme(colors.background-timeline-text-hover);
+	}
+
+	.type-icon {
+		color: theme(colors.timeline-text-outline);
+		font:
+			bold 15px Georgia,
+			serif;
+		margin-right: 6px;
 	}
 
 	.is-linked-hover {
-		outline: 2px solid #d3bafa;
+		outline: 2px solid theme(colors.timeline-text-outline);
 		outline-offset: -2px;
 	}
 

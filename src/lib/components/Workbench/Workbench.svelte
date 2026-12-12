@@ -130,6 +130,7 @@
 		border-bottom: 1px solid theme(colors.background-icon-button);
 	}
 	.tabs button {
+		font-size: 15px;
 		padding: 9px 2px 7px;
 		border-bottom: 2px solid transparent;
 		color: theme(colors.text-color);

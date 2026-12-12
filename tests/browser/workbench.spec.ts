@@ -38,7 +38,7 @@ test('browse media and text, add a caption, and reopen its inspector', async ({ 
 	await expect(content).toBeFocused();
 	await page.keyboard.type('Opening title');
 	await expect(content).toHaveValue('Opening title');
-	await page.getByRole('button', { name: 'Close', exact: true }).click();
+	await page.getByRole('button', { name: 'Back to text clips', exact: true }).click();
 	await expect(text).toBeFocused();
 	await expect(add).toBeVisible();
 
@@ -56,7 +56,7 @@ test('browse media and text, add a caption, and reopen its inspector', async ({ 
 test('list captions across tracks in time order and edit the chosen clip', async ({ page }) => {
 	const add = page.getByRole('button', { name: 'Add text', exact: true });
 	const content = page.getByRole('textbox', { name: 'Text', exact: true });
-	const close = page.getByRole('button', { name: 'Close', exact: true });
+	const close = page.getByRole('button', { name: 'Back to text clips', exact: true });
 	await page.getByRole('tab', { name: 'Text' }).click();
 	await add.click();
 	await content.fill('Opening');
@@ -80,6 +80,113 @@ test('list captions across tracks in time order and edit the chosen clip', async
 	await expect(page.getByText('00:03.00 / 00:06.00')).toBeVisible();
 });
 
+test('reset formatting preserves the caption and undoes as one edit', async ({ page }) => {
+	await page.getByRole('tab', { name: 'Text' }).click();
+	await page.getByRole('button', { name: 'Add text' }).click();
+	const content = page.getByRole('textbox', { name: 'Text', exact: true });
+	await content.fill('Crossing the Sound');
+	await page.getByRole('button', { name: 'Italic', exact: true }).click();
+	const reset = page.getByRole('button', { name: /Reset/ });
+	await reset.click();
+	await expect(content).toHaveValue('Crossing the Sound');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(page.getByRole('button', { name: 'Italic' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(content).toHaveValue('Crossing the Sound');
+});
+
+test('edit typography, resize the text field and keep controls inside the panel', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await page.getByRole('tab', { name: 'Text' }).click();
+	await page.getByRole('button', { name: 'Add text' }).click();
+	const panel = page.getByRole('tabpanel', { name: 'Text' });
+	const content = panel.getByRole('textbox', { name: 'Text', exact: true });
+	const size = panel.getByRole('spinbutton', { name: 'Font size' });
+	const height = () => content.evaluate((el) => el.clientHeight);
+	const initialHeight = await height();
+	await content.fill('First\nSecond\nThird\nFourth\nFifth');
+	await expect.poll(height).toBeGreaterThan(initialHeight);
+	await content.fill('Crossing the Sound');
+	await expect.poll(height).toBe(initialHeight);
+	await expect(panel.getByRole('button', { name: /^Background color/ })).toBeInViewport({
+		ratio: 1
+	});
+	await size.fill('95');
+	await size.press('Enter');
+	await expect(size).toHaveValue('95');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(size).toHaveValue('64');
+	await size.fill('999');
+	await size.press('Enter');
+	await expect(size).toHaveValue('300');
+	await panel.getByLabel('Weight').selectOption('700');
+	await panel.getByLabel('Text case').selectOption('uppercase');
+	await expect(page.locator('.text-clip')).toHaveAttribute('title', 'CROSSING THE SOUND');
+	await expect(page.locator('.text-clip .truncate')).toHaveCSS('font-size', '12px');
+	await panel.getByRole('button', { name: 'Align left' }).click();
+	await expect(panel.getByRole('button', { name: 'Align left' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await panel.getByText('Advanced', { exact: true }).press('Space');
+	await expect(panel.getByLabel('Letter spacing')).toBeInViewport();
+	await expect(panel.getByLabel('Corner radius')).toHaveCount(0);
+	for (const width of [1440, 1280, 390]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect
+			.poll(() =>
+				panel.evaluate((el) =>
+					Array.from(
+						el.querySelectorAll(
+							'.inspector-content, .format button, .type-fields, .color-row, summary'
+						)
+					)
+						.filter((node) => node.scrollWidth > node.clientWidth + 1)
+						.map((node) => node.tagName)
+				)
+			)
+			.toEqual([]);
+	}
+	await panel.getByLabel('Line height').press('ArrowRight');
+	await expect(panel.getByLabel('Line height')).toHaveValue('1.3');
+	await expect(panel.getByRole('button', { name: 'Back to text clips' })).toBeInViewport();
+});
+
+test('use the eyedropper when available and share the sampled color between pickers', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'EyeDropper', {
+			value: class {
+				async open() {
+					return { sRGBHex: '#38A6B2' };
+				}
+			}
+		});
+	});
+	await page.reload();
+	await page.locator('#svelte-announcer').waitFor({ state: 'attached' });
+	await page.getByRole('tab', { name: 'Text' }).click();
+	await page.getByRole('button', { name: 'Add text' }).click();
+	const foreground = page.getByRole('button', { name: /^Text color/ });
+	await foreground.click();
+	await page.getByRole('button', { name: 'Eyedropper' }).click();
+	await expect(foreground).toHaveAccessibleName('Text color #38A6B2');
+	await page.keyboard.press('Escape');
+	const background = page.getByRole('button', { name: /^Background color/ });
+	await background.click();
+	const recent = page.getByRole('group', { name: 'Recent colors' });
+	await recent.getByRole('button', { name: '#38A6B2' }).click();
+	await expect(background).toHaveAccessibleName('Background color #38A6B2');
+	await page.keyboard.press('Escape');
+	await page.getByText('Advanced', { exact: true }).click();
+	await expect(page.getByLabel('Corner radius')).toBeVisible();
+});
+
 test('highlight only the matching timeline clip while hovering over a text row', async ({
 	page
 }) => {
@@ -87,7 +194,7 @@ test('highlight only the matching timeline clip while hovering over a text row',
 	await text.click();
 	for (let i = 0; i < 2; i++) {
 		await page.getByRole('button', { name: 'Add text', exact: true }).click();
-		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await page.getByRole('button', { name: 'Back to text clips', exact: true }).click();
 	}
 
 	const rows = page.getByRole('list', { name: 'Text clips' }).getByRole('listitem');
@@ -132,7 +239,7 @@ test('highlight only the matching timeline clip while hovering over a text row',
 test('keep overlapping titles distinct and follow timeline deletion and undo', async ({ page }) => {
 	await page.getByRole('tab', { name: 'Text' }).click();
 	const add = page.getByRole('button', { name: 'Add text', exact: true });
-	const close = page.getByRole('button', { name: 'Close', exact: true });
+	const close = page.getByRole('button', { name: 'Back to text clips', exact: true });
 	const content = page.getByRole('textbox', { name: 'Text', exact: true });
 	for (let i = 0; i < 2; i++) {
 		await add.click();
@@ -160,7 +267,7 @@ test('delete specific captions from the list and undo without opening the inspec
 	for (let i = 0; i < 2; i++) {
 		await add.click();
 		await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Same title');
-		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await page.getByRole('button', { name: 'Back to text clips', exact: true }).click();
 	}
 	const library = page.getByRole('list', { name: 'Text clips' });
 	const first = library.getByRole('button', { name: /^Same title .*Track 1$/ });
@@ -188,7 +295,7 @@ test('keep long caption lists scrollable on a narrow screen', async ({ page }) =
 	await page.getByRole('tab', { name: 'Text' }).click();
 	const add = page.getByRole('button', { name: 'Add text', exact: true });
 	const content = page.getByRole('textbox', { name: 'Text', exact: true });
-	const close = page.getByRole('button', { name: 'Close', exact: true });
+	const close = page.getByRole('button', { name: 'Back to text clips', exact: true });
 	for (let i = 0; i < 8; i++) {
 		await add.click();
 		await content.fill('A long caption that wraps in the inspector, number ' + i);
@@ -253,7 +360,11 @@ test('float the color picker without moving the settings and dismiss it from the
 	await expect(background).toHaveAccessibleName('Background color #3B82F6');
 	await fill.getByRole('button', { name: 'None' }).click();
 	await expect(background).toHaveAccessibleName('Background color None');
-	await page.getByRole('tablist', { name: 'Workbench' }).click({ position: { x: 150, y: 10 } });
+	const tabs = page.getByRole('tablist', { name: 'Workbench' });
+	await expect(fill.getByRole('group', { name: 'Recent colors' })).toBeVisible();
+	const tabBottom = await tabs.evaluate((el) => el.getBoundingClientRect().bottom);
+	expect(await fill.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(tabBottom);
+	await tabs.click({ position: { x: 150, y: 10 } });
 	await expect(fill).toBeHidden();
 	await expect(background).toBeVisible();
 	await page.getByRole('tab', { name: 'Media' }).click();
