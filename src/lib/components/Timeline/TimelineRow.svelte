@@ -4,7 +4,6 @@
 		TimelineDropArea,
 		type ITimelineTrack
 	} from '$lib/interfaces/Timeline';
-	import { onMount } from 'svelte';
 	import {
 		currentTimelineScale,
 		draggedElementHover,
@@ -13,8 +12,8 @@
 	import TimelineRowElement from './TimelineRowElement.svelte';
 	import { CONSTS } from '$lib/utils/consts';
 	import { convertMsToPx, isDraggedElementAFile, resetOverUnderDividers } from '$lib/utils/utils';
-	import type { IMedia } from '$lib/interfaces/Media';
-	import { getTimelineTracksBoundingRect, mediaDropOnTimeline } from '$lib/utils/timeline.utils';
+	import { getDraggedMedia } from '$lib/utils/file.utils';
+	import { mediaDropOnTimeline } from '$lib/utils/timeline.utils';
 
 	export let track: ITimelineTrack;
 	export let index: number;
@@ -26,14 +25,9 @@
 
 	let dropZonePositionLeft = 0;
 	let elementHoveredOverRow = false;
-	let tracksElBoundRect: DOMRect;
 	let elementWidth = 0;
 	let hoverElement = false;
 	let dropZoneWidth = 0;
-
-	onMount(() => {
-		tracksElBoundRect = getTimelineTracksBoundingRect();
-	});
 
 	// check if a timeline element is hovered over current row
 	function isTimelineElementHovered(hover: ITimelineDraggedElementHover | null) {
@@ -78,15 +72,8 @@
 			return;
 		}
 
-		// get data from dropped element
-		let mediaDataString = e.dataTransfer?.getData(CONSTS.mediaPoolTransferKey);
-
-		if (!mediaDataString) {
-			return;
-		}
-
-		// parse it back to be an object again
-		const mediaData: IMedia = JSON.parse(mediaDataString);
+		const mediaData = getDraggedMedia(e.dataTransfer);
+		if (!mediaData) return;
 
 		// set a default duration for media elements such as images that don't have a duration
 		const duration = mediaData.duration || 3000;

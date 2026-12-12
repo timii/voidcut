@@ -25,8 +25,7 @@ import {
 } from "../../stores/store";
 import { CONSTS } from "./consts";
 import { onlyPrimaryButtonClicked, convertPxToMs, generateId } from "./utils";
-import { type IMedia } from "$lib/interfaces/Media";
-import { handleTimelineMediaDrop } from "./file.utils";
+import { getDraggedMedia, handleTimelineMediaDrop } from "./file.utils";
 
 let timelineScrollContainer: Element | null
 
@@ -36,22 +35,9 @@ export function mediaDropOnTimeline(e: DragEvent, dropArea: TimelineDropArea, ro
     e.preventDefault();
     e.stopPropagation();
 
-    // get data from dropped element
-    const mediaDataString = e.dataTransfer?.getData(CONSTS.mediaPoolTransferKey);
-
-    if (!mediaDataString) {
-        return;
-    }
-
-    // parse it back to be an object again
-    const mediaData: IMedia = JSON.parse(mediaDataString);
-
-    // only handle files when actually dropped
-    if (!mediaData || e.type === 'dragleave') {
-        return;
-    }
-
-    handleTimelineMediaDrop(mediaData, dropArea, rowIndex, startTime);
+    if (e.type !== 'drop') return;
+    const media = getDraggedMedia(e.dataTransfer);
+    if (media) handleTimelineMediaDrop(media, dropArea, rowIndex, startTime);
 }
 
 // checks whether to resize on the left or right side of the element  

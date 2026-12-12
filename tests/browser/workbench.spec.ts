@@ -6,6 +6,56 @@ test.beforeEach(async ({ page }) => {
 	await page.locator('#svelte-announcer').waitFor({ state: 'attached' });
 });
 
+test('reject a script from the picker and allow a new upload', async ({ page }) => {
+	const input = page.locator('#media-upload');
+	await input.setInputFiles('tailwind.config.js');
+	await expect(page.getByRole('button', { name: 'Upload Media' })).toBeVisible();
+	await expect(page.getByRole('alert')).toContainText('tailwind.config.js');
+	await expect(page.locator('.element-container')).toHaveCount(0);
+	await expect(input).toHaveValue('');
+	await input.setInputFiles('static/icon-accent-favicon-96.png');
+	await expect(page.getByRole('alert')).toBeHidden();
+	await expect(page.locator('.media[draggable=true]')).toHaveCount(1);
+});
+
+test('keep valid items from a drop with unsupported and unreadable files', async ({ page }) => {
+	await page.locator('.mediapool-container').evaluate(async (pool) => {
+		const dataTransfer = new DataTransfer();
+		for (const [name, type] of [
+			['examples.js', 'text/javascript'],
+			['unknown', ''],
+			['broken.jpg', 'image/jpeg'],
+			['broken.wav', 'audio/wav'],
+			['broken.mp4', 'video/mp4']
+		]) {
+			dataTransfer.items.add(new File(['invalid'], name, { type }));
+		}
+		const png = await (await fetch('./icon-accent-favicon-96.png')).blob();
+		dataTransfer.items.add(new File([png], 'valid.png', { type: 'image/png' }));
+		pool.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true }));
+	});
+	await expect(page.getByRole('alert')).toContainText('5 files');
+	await expect(page.locator('.element-container')).toHaveCount(1);
+	await expect(page.locator('.element-container')).toContainText('valid.png');
+	await expect(page.locator('.media[draggable=true]')).toHaveCount(1);
+});
+
+test('keep a valid item usable when its thumbnail fails', async ({ page }) => {
+	await page.locator('#media-upload').setInputFiles('static/icon-accent-favicon-96.png');
+	const card = page.locator('.media');
+	await card.locator(':scope > img').evaluate((image: HTMLImageElement) => {
+		image.src = 'data:image/png;base64,AAAA';
+	});
+	await expect(card.getByText('No preview')).toBeVisible();
+	await expect(card).toHaveAttribute('draggable', 'true');
+	await card.dragTo(page.locator('#timeline-scroll-container'));
+	await expect(page.locator('[data-element-id]')).toHaveCount(1);
+	await card.hover();
+	await card.getByRole('button', { name: /delete media/i }).click();
+	await expect(page.getByRole('button', { name: 'Upload Media' })).toBeVisible();
+	await expect(page.locator('[data-element-id]')).toHaveCount(0);
+});
+
 test('browse media and text, add a caption, and reopen its inspector', async ({ page }) => {
 	const media = page.getByRole('tab', { name: 'Media' });
 	const text = page.getByRole('tab', { name: 'Text' });

@@ -2,20 +2,15 @@
 	import MediaUploadImage from '$lib/assets/workbench/media-upload.png';
 	import Button from '../shared/Button.svelte';
 	import UploadIcon from '$lib/assets/workbench/upload.png';
-	import { handleFileUpload } from '$lib/utils/file.utils';
+	export let upload: (files: File[]) => Promise<unknown>;
 
 	let inputElementRef: HTMLInputElement;
 
-	// handle file(s) when media is uploaded
-	async function onMediaUpload(e: Event) {
-		const inputTarget = e.target;
-		if (inputTarget) {
-			const files = (inputTarget as HTMLInputElement).files;
-
-			if (files) {
-				await handleFileUpload(files);
-			}
-		}
+	function onMediaUpload() {
+		const files = Array.from(inputElementRef.files ?? []);
+		// allow the same file to be picked again after a failed import
+		inputElementRef.value = '';
+		if (files.length) return upload(files);
 	}
 
 	// open media upload on click
@@ -27,10 +22,8 @@
 <div class="flex flex-col items-center justify-center min-h-full gap-4 media-upload z-10 relative">
 	<img src={MediaUploadImage} class="media-upload-image" alt="Media Upload" />
 	<div class="flex flex-col w-full max-w-[16rem] text-center media-upload-info">
-		<span>You have no media files added to this project. Upload media files to get started.</span>
-		<span class="text-sm italic text-text-info"
-			>(Hint: You can also just drag the files into this window)</span
-		>
+		<span>No media yet.</span>
+		<span class="text-sm text-text-info">Upload or drop images, video or audio here.</span>
 	</div>
 	<input
 		class="hidden"
