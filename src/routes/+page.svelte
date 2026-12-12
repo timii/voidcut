@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Timeline from '$lib/components/timeline/Timeline.svelte';
+	import Timeline from '$lib/components/Timeline/Timeline.svelte';
 	import Workbench from '$lib/components/Workbench/Workbench.svelte';
 	import Preview from '$lib/components/Preview/Preview.svelte';
 	import {
