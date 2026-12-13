@@ -794,9 +794,9 @@ function getAspectRatioInPx(settings: IExportSettings): string {
 // #region waveform
 // generates an image of the waveform from a given file using ffmpeg
 export async function generateAudioWaveform(file: File, size?: string) {
-	// convert audio file to DataUrl and then UIntArray first
-	const audioDataUrl = await convertFileToDataUrl(file);
-	const audioUIntArray = await convertDataUrlToUIntArray(audioDataUrl);
+	// the media pool can use the timeline SVG while the encoder is loading
+	if (!get(ffmpegLoaded)) return;
+	const audioUIntArray = new Uint8Array(await file.arrayBuffer());
 
 	// calculate the output image size
 	const imageSize = size && size !== '' ? size : getMediaPoolImageSize();

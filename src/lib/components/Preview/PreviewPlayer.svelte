@@ -12,7 +12,6 @@
 	import {
 		getCurrentMediaTime,
 		getFadeVolumeMultiplier,
-		isPlaybackInElement,
 		syncMediaElementPlayback
 	} from '$lib/utils/playback.utils';
 	import { isSameAspectRatio } from '$lib/utils/utils';
@@ -52,11 +51,8 @@
 	let playerElementsMap: IPlayerElementsMap = {};
 	$: filterPlayerElementsMap(playerElementsMap);
 
-	// handle playing and pausing elements when the playback is being paused/played store value changes
-	$: handlePlayingElements($previewPlaying);
-
-	// handle playing and pausing elements when the currentPlaybackTime store value changes
-	$: $currentPlaybackTime, handlePlaybackTimeUpdate();
+	let wasPlaying = false;
+	$: syncPlayback($previewPlaying, $currentPlaybackTime);
 
 	// handle preview player sizing when either window height or width change
 	$: $windowWidth, $windowHeight, handleWindowWidthOrHeightChange();
@@ -82,88 +78,44 @@
 		}
 	}
 
-	// handles what elements need to be updated while playback is running
-	function handlePlaybackTimeUpdate() {
-		// if the playback time is being updated but the playback isn't running we return here
-		if (!$previewPlaying) {
-			return;
-		}
-
-		// for each update of the playback time go through the whole map and check if the element
-		// needs to be played or paused
-		Object.values(playerElementsMap).forEach((el) => {
-			// ignore image elements
-			if (el.properties.type === MediaType.Image) {
-				return;
-			}
-
-			// type the el property to get correct typing
-			const htmlEl = el.el as HTMLMediaElement;
-			configureMediaElement(htmlEl, el.properties);
-
-			const isMediaPlaying = !htmlEl.paused;
-
-			// get the time from where the media element should be played at
-			const currentElTime = getCurrentMediaTime(el.properties);
-
-			// check if the element is out of sync while the playbakc is running
-			const elTimeOutOfSync =
-				currentElTime < htmlEl.currentTime - 0.2 || currentElTime > htmlEl.currentTime + 0.2;
-
-			// if media element time and playback time are out of sync update the media time
-			if (elTimeOutOfSync) {
-				htmlEl.currentTime = currentElTime;
-			}
-
-			// check if the playback time is within the element start and end time on the timeline
-			if (!isPlaybackInElement(el.properties)) {
-				// if the playback time is outside element bounds and the media is still playing we pause it
-				if (isMediaPlaying) htmlEl.pause();
-				return;
-			}
-
-			if (!isMediaPlaying) {
-				htmlEl.play();
-			}
-		});
-	}
-
-	// handles what elements need to be updated when pausing/resuming playback
-	function handlePlayingElements(playing: boolean) {
-		if (playing && audioContext?.state === 'suspended') {
+	// inactive clips need a pause on exit, never a seek on every playback tick
+	function syncPlayback(playing: boolean, time: number) {
+		if (!playing && !wasPlaying) return;
+		if (playing && !wasPlaying && audioContext?.state === 'suspended') {
 			audioContext.resume();
 		}
+		wasPlaying = playing;
 
-		// everytime the playback is being started/paused, go through the whole map and check what elements
-		// needs to be played or paused
-		Object.values(playerElementsMap).forEach((el) => {
-			// ignore image elements
-			if (el.properties.type === MediaType.Image) {
-				return;
+		for (const { el, properties } of Object.values(playerElementsMap)) {
+			if (!(el instanceof HTMLMediaElement)) continue;
+			if (!playing || !isTimelineElementVisible(time, properties)) {
+				if (!el.paused) el.pause();
+				continue;
 			}
 
-			// type the el property to get correct typing
-			const htmlEl = el.el as HTMLMediaElement;
-			configureMediaElement(htmlEl, el.properties);
-
-			// get the time from where the media element should be played at
-			const currentElTime = getCurrentMediaTime(el.properties);
-
-			syncMediaElementPlayback(htmlEl, playing, currentElTime, isPlaybackInElement(el.properties));
-		});
+			configureMediaElement(el, properties);
+			const mediaTime = getCurrentMediaTime(properties);
+			if (el.paused) {
+				syncMediaElementPlayback(el, true, mediaTime, true);
+			} else if (Math.abs(mediaTime - el.currentTime) > 0.2) {
+				el.currentTime = mediaTime;
+			}
+		}
 	}
 
 	function configureMediaElement(htmlEl: HTMLMediaElement, element: IPlayerElement) {
-		htmlEl.playbackRate = getTimelineElementSpeed(element);
+		const speed = getTimelineElementSpeed(element);
+		if (htmlEl.playbackRate !== speed) htmlEl.playbackRate = speed;
 		const gainNode = getMediaGainNode(htmlEl, element);
 		const volume = getMediaVolume(element);
 
 		if (gainNode) {
 			// use Web Audio gain so preview volume can go above the native media cap of 100%
-			htmlEl.volume = 1;
-			gainNode.gain.value = volume;
+			if (htmlEl.volume !== 1) htmlEl.volume = 1;
+			if (gainNode.gain.value !== Math.fround(volume)) gainNode.gain.value = volume;
 		} else {
-			htmlEl.volume = Math.max(0, Math.min(1, volume));
+			const capped = Math.max(0, Math.min(1, volume));
+			if (htmlEl.volume !== capped) htmlEl.volume = capped;
 		}
 	}
 
@@ -221,15 +173,14 @@
 	// create a flattened array of timeline elements from a given array of tracks
 	function flattenTimelineTracks(arr: ITimelineTrack[]): PreviewTimelineElement[] {
 		// go through each track, return the flattened elements array and flatten the end result after all tracks have been iterated through so we end up with a flat array of all elements in all tracks
+		const sources = new Map($availableMedia.map((media) => [media.mediaId, media.src]));
 		const flatArr = arr.flatMap((track) =>
 			track.elements.map((el) => {
 				if (el.type === TEXT_ELEMENT_TYPE) {
 					return el;
 				}
 
-				// lookup media from availableMedia array in store using mediaId and get src property
-				const foundEl = $availableMedia.find((media) => media.mediaId === el.mediaId);
-				const playerEl: IPlayerElement = foundEl ? { src: foundEl.src, ...el } : el;
+				const playerEl: IPlayerElement = { ...el, src: sources.get(el.mediaId) };
 
 				// if key with matching element id exists, add the media properties to the value
 				playerElementsMap[playerEl.elementId] = {

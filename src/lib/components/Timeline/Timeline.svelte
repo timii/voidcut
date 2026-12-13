@@ -21,7 +21,6 @@
 		horizontalScroll,
 		isThumbBeingDragged,
 		isTimelineElementBeingDragged,
-		isTimelineElementBeingResized,
 		maxPlaybackTime,
 		maxTimelineScale,
 		minTimelineScale,
@@ -37,41 +36,29 @@
 	import TimelineEmpty from './TimelineEmpty.svelte';
 	import { dropTimelineElementHandler } from '$lib/utils/drop-timeline-element-handler.utils';
 	import { hoverTimelineElementHandler } from '$lib/utils/hover-timeline-element-handler.utils';
-	import { timelineHistory } from '$lib/utils/timeline-history.utils';
-	import {
-		handleElementResizing,
-		moveTimelineThumb,
-		mediaDropOnTimeline
-	} from '$lib/utils/timeline.utils';
+	import { moveTimelineThumb, mediaDropOnTimeline } from '$lib/utils/timeline.utils';
 
 	let scrollContainerEl: HTMLDivElement;
 	let amountOfTicks = 0;
 	let amountOfTicksRounded = 0;
-	let thumbElementRef: HTMLElement | null = null;
 	let firstDivider: Element | null = null;
 	let lastDivider: Element | null = null;
 
 	onMount(() => {
-		// listen to selected events in the window
-		const events = ['mouseup', 'dragend'];
-			events.forEach((e) => {
-			window.addEventListener(e, () => {
-				if (e === 'mouseup' && $isTimelineElementBeingResized) {
-					timelineHistory.commit();
+		const listeners = new AbortController();
+		const options = { signal: listeners.signal };
+		window.addEventListener('mouseup', resetAllBeingDragged, options);
+		window.addEventListener('dragend', resetAllBeingDragged, options);
+		window.addEventListener(
+			'dragover',
+			(e) => {
+				if ($isTimelineElementBeingDragged) {
+					e.preventDefault();
+					e.stopPropagation();
 				}
-				// delay resetting the store values to workaround when mouse down event fires after mouse button isn't held down anymore
-				setTimeout(() => {
-					resetAllBeingDragged();
-				}, CONSTS.resetDelay);
-			});
-		});
-
-		window.addEventListener('dragover', (e: DragEvent) => {
-			if ($isTimelineElementBeingDragged) {
-				e.preventDefault();
-				e.stopPropagation();
-			}
-		});
+			},
+			options
+		);
 
 		// calculate the range of possible scale values we can have and write it into the store
 		const min = $minTimelineScale;
@@ -84,7 +71,6 @@
 		}
 		possibleScaleValues.set(values);
 
-
 		// get current width of timeline to calculate max playback time at the start
 		amountOfTicks = scrollContainerEl.scrollWidth / $currentTimelineScale;
 		amountOfTicksRounded = Math.ceil(amountOfTicks);
@@ -93,9 +79,13 @@
 		startAmountOfTicks.set(amountOfTicksRounded);
 
 		// listen to event when a timeline element is dropped
-		window.addEventListener(CONSTS.customEventNameDropTimelineElement, (e) =>
-			dropTimelineElementHandler(e as CustomEvent)
+		window.addEventListener(
+			CONSTS.customEventNameDropTimelineElement,
+			(e) => dropTimelineElementHandler(e as CustomEvent),
+			options
 		);
+
+		return () => listeners.abort();
 	});
 
 	// handle where the dragged element is hovered over
@@ -222,10 +212,6 @@
 
 	// listen to scrolling in the timeline
 	function onTimelineScroll(e: Event) {
-		if (thumbElementRef === null) {
-			thumbElementRef = document.getElementById('timeline-thumb');
-		}
-
 		if (!e.currentTarget) {
 			return;
 		}
@@ -235,11 +221,6 @@
 		const verticalScrollValue = target.scrollTop;
 		$horizontalScroll = horizontalScrollValue;
 		$verticalScroll = verticalScrollValue;
-
-		const thumbBoundingRect = thumbElementRef?.getBoundingClientRect();
-		if (!thumbBoundingRect) {
-			return;
-		}
 
 		// subtract the horizontal scroll of current playback when scrolling to keep the thumb at the same time
 		currentThumbPosition.set(convertMsToPx($currentPlaybackTime) - horizontalScrollValue);
@@ -255,11 +236,6 @@
 		// if timeline thumb is already being dragged handle further timeline thumb dragging
 		if ($isThumbBeingDragged) {
 			moveTimelineThumb(e);
-		}
-
-		// if a timeline element is currently being resized further handle resizing
-		if ($isTimelineElementBeingResized) {
-			handleElementResizing(e);
 		}
 	}
 

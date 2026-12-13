@@ -8,11 +8,6 @@ export const CONSTS = {
 	 */
 	secondsMultiplier: 1000,
 
-	/**
-	 * The amount of time to wait before resetting all dragged elements
-	 */
-	resetDelay: 50,
-
 	// ---------------------------------------------
 	// Export
 	// ---------------------------------------------
@@ -155,16 +150,6 @@ export const CONSTS = {
 	 * The custom event name for when a timeline element is dropped
 	 */
 	customEventNameDropTimelineElement: 'drop-timeline-element',
-
-	/**
-	 * The custom event name for when a timeline element is resized on the left side
-	 */
-	customEventNameElementResizeLeft: 'resize-timeline-element-left',
-
-	/**
-	 * The custom event name for when a timeline element is resized on the right side
-	 */
-	customEventNameElementResizeRight: 'resize-timeline-element-right',
 
 	// ---------------------------------------------
 	// Local storage keys for saving state

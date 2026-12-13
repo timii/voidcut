@@ -18,12 +18,7 @@
 	import Overlay from '$lib/components/shared/Overlay.svelte';
 	import ExportDialog from '$lib/components/header/ExportDialog.svelte';
 	import AboutDialog from '$lib/components/header/AboutDialog.svelte';
-	import {
-		initPersistenceWorker,
-		isLastStateAvailableInStorage,
-		restoreLastState,
-		setupBackupInterval
-	} from '$lib/utils/persistence/persistence.utils';
+	import { restoreLastState, setupBackupInterval } from '$lib/utils/persistence/persistence.utils';
 	import RestoreStateDialog from '$lib/components/persistence/RestoreStateDialog.svelte';
 	import KeyboardShortcutsDialog from '$lib/components/header/KeyboardShortcutsDialog.svelte';
 	import {
@@ -61,44 +56,34 @@
 	];
 	let keyboardNudgeActive = false;
 
-	onMount(async () => {
+	onMount(() => {
 		// load state-specific icons before slower startup work
 		preloadImages(preloadImageUrls);
 
-		// initialize all the ffmpeg stuff in the background
-		// using async in this onMount is only fine if we don't
-		// need to return a destroy function
-		// see: https://stackoverflow.com/questions/62087073/svelte-3-async-onmount-or-a-valid-alternative#comment120532176_62118425
-		await initializeFfmpeg();
+		// editing and restore do not depend on the encoder download
+		initializeFfmpeg().catch((error) => console.warn('Unable to load FFmpeg', error));
 
 		// get the initial window size
 		onWindowResize(window.innerWidth, window.innerHeight);
 
 		// block dropping files other than the media pool so the local file isn't opened in the tab
-		const eventsToBlock = ['drop', 'dragover'];
-		eventsToBlock.forEach((event) => {
-			document.addEventListener(
-				event,
-				(e) => {
-					e.preventDefault();
-				},
-				false
-			);
-		});
-
-		// initialize the web worker for the persistence utils
-		initPersistenceWorker();
-
-		// setup and start the interval for locally backing up the state
-		await setupBackupInterval();
-
-		const stateAvailable = await isLastStateAvailableInStorage();
-		// if there is a saved state in local storage, restore it
-		if (stateAvailable) {
-			// show dialog while last state is being restored
-			restoreStateOverlayOpen.set(true);
-			await restoreLastState();
+		const listeners = new AbortController();
+		for (const type of ['drop', 'dragover']) {
+			document.addEventListener(type, (event) => event.preventDefault(), {
+				signal: listeners.signal
+			});
 		}
+
+		const stopBackup = setupBackupInterval();
+		restoreLastState().catch((error) => {
+			// avoid overwriting a project after a failed read
+			stopBackup();
+			console.error('Unable to restore project', error);
+		});
+		return () => {
+			listeners.abort();
+			stopBackup();
+		};
 	});
 
 	//  listen to window changes and update the store variable on change

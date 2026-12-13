@@ -9,18 +9,18 @@
 	} from '$lib/interfaces/Timeline';
 	import { CONSTS } from '$lib/utils/consts';
 	import {
-		convertMsToPx,
 		convertPxToMs,
 		getRelativeMousePosition,
 		onlyPrimaryButtonClicked
 	} from '$lib/utils/utils';
-	import { onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
+	import { get } from 'svelte/store';
+	import { trimTimelineElement } from '$lib/utils/timeline-trim.utils';
 	import {
 		currentTimelineScale,
 		draggedElementData,
 		draggedElementPosition,
 		draggedOverThreshold,
-		elementResizeData,
 		hoveredTextClipId,
 		isThumbBeingDragged,
 		isTimelineElementBeingDragged,
@@ -34,14 +34,10 @@
 	import {
 		getNextLeftElementEndTime,
 		getNextRightElementStartTime,
-		getTimelineTracksBoundingRect,
-		isCurrentElementBeingResized
+		getTimelineTracksBoundingRect
 	} from '$lib/utils/timeline.utils';
 	import TimelineFilmstrip from './TimelineFilmstrip.svelte';
-	import {
-		elementUsesSourceTiming,
-		getTimelineElementSpeed
-	} from '$lib/utils/timeline-settings.utils';
+	import { getTimelineElementSpeed } from '$lib/utils/timeline-settings.utils';
 	import { runTimelineEdit, timelineHistory } from '$lib/utils/timeline-history.utils';
 	import { getTimelineTextLabel } from '$lib/utils/text-overlay.utils';
 
@@ -55,28 +51,26 @@
 			? getTimelineTextLabel(element.settings.text, element.settings.textCase)
 			: '';
 
-	// dynamically calculate left offset of element
-	// here we actually don't want to use the util function to convert to px since we want the leftOffset to update when the currentTimelineScale changes
-	$: leftOffset = (element.playbackStartTime / CONSTS.secondsMultiplier) * $currentTimelineScale;
+	let trim:
+		| {
+				pointerId: number;
+				side: TimelineElementResizeSide;
+				startX: number;
+				neighbor?: number;
+		  }
+		| undefined;
+	let draft: ITimelineElement | undefined;
 
-	// reset the position value for the element whenever any of the parameters changes
-	$: resetPosition(element.playbackStartTime, CONSTS.secondsMultiplier, $currentTimelineScale);
+	// only the active clip follows the pointer until the gesture commits
+	$: visible = draft ?? element;
+	$: pixelsPerMs = $currentTimelineScale / CONSTS.secondsMultiplier;
+	$: start = visible.playbackStartTime * pixelsPerMs;
+	$: position = { x: start, y: 0 };
+	$: elementWidth = visible.duration * pixelsPerMs;
+	$: speed = getTimelineElementSpeed(element);
+	$: svgFullWidth = Math.round(((element.maxDuration ?? element.duration) / speed) * pixelsPerMs);
+	$: svgLeftTrim = Math.round((visible.trimFromStart / speed) * pixelsPerMs);
 
-	// update svg variables when the timeline scale changes
-	$: $currentTimelineScale, updateSvgVariables();
-
-	// set the left offset once in the beginning
-	leftOffset = convertMsToPx(element.playbackStartTime);
-
-	// the offset of the element within the parent
-	let topOffset = 0;
-
-	let position = { x: leftOffset, y: topOffset };
-
-	// here we actually don't want to use the util function to convert to px since we want the elementWidth to update when the currentTimelineScale changes
-	$: elementWidth = (element.duration / CONSTS.secondsMultiplier) * $currentTimelineScale;
-
-	let elementRef: HTMLElement;
 	let dragging = false;
 	let tracksElBoundRect: DOMRect;
 	let mouseStartPosition:
@@ -87,46 +81,8 @@
 		| { mouseXInTimeline: number; mouseYInTimeline: number };
 	let elStartPosition: undefined | { left: number; top: number };
 	let isHovering = false;
-	let resizeStartPosition = -1;
-	let resizeStartWidth: number | undefined = undefined;
-	let svgFullWidth: number = getFullWidth();
-	let svgLeftTrim: number = element.trimFromStart;
 
-	onMount(() => {
-		// listen to the left resize event and handle resize on call
-		window.addEventListener(CONSTS.customEventNameElementResizeLeft, (e: Event) => {
-			const eventDetail = (e as CustomEvent).detail;
-
-			// only resize if the element id in the details match the current element
-			if (eventDetail.elementId === element.elementId) {
-				onResizeLeft(eventDetail.event);
-			}
-		});
-
-		// listen to the right resize event and handle resize on call
-		window.addEventListener(CONSTS.customEventNameElementResizeRight, (e: Event) => {
-			const eventDetail = (e as CustomEvent).detail;
-
-			// only resize if the element id in the details match the current element
-			if (eventDetail.elementId === element.elementId) {
-				onResizeRight(eventDetail.event);
-			}
-		});
-	});
-
-	function updateSvgVariables() {
-		// update the variables used by the svg when timeline scale changed
-		svgFullWidth = getFullWidth();
-		svgLeftTrim = convertMsToPx(element.trimFromStart);
-	}
-
-	// set a new position using the updated x value and reset y offset
-	function resetPosition(startTime: number, multiplier: number, scale: number) {
-		const newOffset = (startTime / multiplier) * scale;
-
-		// update the position, also reset y offset so the element gets placed into track again
-		position = { x: newOffset, y: 0 };
-	}
+	onDestroy(cancelTrim);
 
 	function getSelectedElement(el: ISelectedElement) {
 		// return if the element id in the store matches current element id
@@ -226,21 +182,22 @@
 			$isTimelineElementBeingResized ||
 			$isThumbBeingDragged ||
 			!elStartPosition ||
-			!mouseStartPositioninTimeline ||
-			!$draggedElementPosition
+			!mouseStartPositioninTimeline
 		) {
 			return;
 		}
 
 		// check if we already dragged more than the threshold, if not calculate if we now dragged more than the threshold
 		if (!$draggedOverThreshold) {
+			const start = get(draggedElementPosition);
+			if (!start) return;
 			// get the new x and y offset from the dragged element
 			const newOffsetX = e.detail.offsetX;
 			const newOffsetY = e.detail.offsetY;
 
 			// calculate the difference between the new offset and the starting offset
-			const diffX = Math.abs(newOffsetX - $draggedElementPosition.startX);
-			const diffY = Math.abs(newOffsetY - $draggedElementPosition.startY);
+			const diffX = Math.abs(newOffsetX - start.startX);
+			const diffY = Math.abs(newOffsetY - start.startY);
 
 			// check if element is dragged more than the threshold along either the y or x axis
 			const overThreshold =
@@ -275,6 +232,8 @@
 
 		// reset all variables to intial values
 		dragging = false;
+		// reset the drag transform even when snapping returns the original start time
+		position = { x: start, y: 0 };
 		isTimelineElementBeingDragged.set(false);
 		mouseStartPosition = undefined;
 		elStartPosition = undefined;
@@ -300,262 +259,74 @@
 	}
 	// #endregion drag stuff
 
-	// #region resize
-	// handle the resizing of element using the left handle
-	function onResizeLeft(e: MouseEvent) {
-		// avoid the thumb being also moved to where the handle is
-		e.stopPropagation();
-		e.stopImmediatePropagation();
-
-		// only resize when no drag is active, the primary button is clicked, and the element id matches
+	function beginTrim(event: PointerEvent, side: TimelineElementResizeSide) {
 		if (
+			!onlyPrimaryButtonClicked(event) ||
 			$isTimelineElementBeingDragged ||
 			$isThumbBeingDragged ||
-			!onlyPrimaryButtonClicked(e) ||
-			!isCurrentElementBeingResized(element)
+			$isTimelineElementBeingResized
 		) {
 			return;
 		}
 
-		// calculate difference between starting x position and current x position
-		const dx = resizeStartPosition - e.x;
-
-		// we need to block the resize if we try to increase the element size even though we haven't trimmed anything from that side
-		if (dx > 0 && element.trimFromStart === 0 && elementUsesSourceTiming(element)) {
-			return;
-		}
-
-		// add the pixel difference to the width
-		const newWidth = parseFloat(getComputedStyle(elementRef, '').width) + dx;
-
-		// convert the new width into milliseconds
-		const newWidthInMs = convertPxToMs(newWidth);
-
-		// check if current width + dx is bigger than maxDuration, if yes we can't increase the size further
-		// if maxDuration is undefined the user can resize the element as much as they want to
-		const speed = getTimelineElementSpeed(element);
-		// if the new width is smaller than the minimum width, the element size can't be decreased further
-		if (
-			(element.maxDuration && newWidthInMs * speed > element.maxDuration) ||
-			newWidthInMs < CONSTS.timelineElementMinWidthMs
-		) {
-			return;
-		}
-
-		// add the size difference to the left offset
-		const newLeftOffset = leftOffset + -dx;
-
-		// check if the new leftOffset goes outside the left border of the timeline row, if yes we can't resize further
-		if (newLeftOffset < 0) {
-			return;
-		}
-
-		// convert new offset into milliseconds to use as playbackStartTime
-		const newLeftOffsetInMs = convertPxToMs(newLeftOffset);
-
-		const resizeData = $elementResizeData;
-
-		// check if a element to the left even exists on the current track
-		const doesElToTheLeftExist =
-			resizeData !== undefined && resizeData.nextElBounds.nextLeftEl !== undefined;
-
-		// check if the element overlaps with any element to the left, if yes we can't resize further
-		if (doesElToTheLeftExist && newLeftOffsetInMs < resizeData.nextElBounds.nextLeftEl!) {
-			return;
-		}
-
-		// only move the mouse anchor after the resize was accepted
-		resizeStartPosition = e.x;
-
-		// calculate new leftOffset using the difference from last update
-		leftOffset = newLeftOffset;
-
-		// increase/decrease size of element accordingly
-		elementWidth = newWidth;
-
-		// also move the element to the left by the same amount we increase/decreased the width
-		position = { ...position, x: leftOffset };
-
-		// update duration, playbackStartTime and mediaStartTime of element in store
-		runTimelineEdit(() =>
-			timelineTracks.update((tracks) => {
-				const curEl = tracks[rowIndex].elements[elementIndex];
-
-				let newTrimFromStart = element.trimFromStart;
-
-				// only update the mediaStartTime when the current element is not an image
-				if (elementUsesSourceTiming(element) && resizeStartWidth) {
-					newTrimFromStart += Math.round((resizeStartWidth - newWidthInMs) * speed);
-					newTrimFromStart = Math.max(newTrimFromStart, 0);
-				}
-
-				// update the left offset for the svg if shown
-				svgLeftTrim = convertMsToPx(newTrimFromStart);
-
-				const nextElement = {
-					...curEl,
-					duration: newWidthInMs,
-					playbackStartTime: newLeftOffsetInMs,
-					trimFromStart: newTrimFromStart
-				};
-
-				return tracks.map((track, index) =>
-					index === rowIndex
-						? {
-								...track,
-								elements: track.elements.map((item, itemIndex) =>
-									itemIndex === elementIndex ? nextElement : item
-								)
-						  }
-						: track
-				);
-			})
-		);
-
-		resizeStartWidth = newWidthInMs;
-	}
-
-	// handle the resizing of element using the right handle
-	function onResizeRight(e: MouseEvent) {
-		// avoid the thumb being also moved to where the handle is
-		e.stopPropagation();
-
-		// only resize when no drag is active, the primary button is clicked, and the element id matches
-		if (
-			$isTimelineElementBeingDragged ||
-			$isThumbBeingDragged ||
-			!onlyPrimaryButtonClicked(e) ||
-			!isCurrentElementBeingResized(element)
-		) {
-			return;
-		}
-
-		// calculate difference between starting x position and current x position
-		// we need the negative value of it to correctly update the width, since when the mouse moves to the right
-		// dx gets smaller, which is the opposite of what we want
-		const dx = -(resizeStartPosition - e.x);
-
-		// we need to block the resize if we try to increase the element size even though we haven't trimmed anything from that side
-		if (dx > 0 && element.trimFromEnd === 0 && elementUsesSourceTiming(element)) {
-			return;
-		}
-
-		// add the pixel difference to the width
-		const newWidth = parseFloat(getComputedStyle(elementRef, '').width) + dx;
-
-		// convert the new width into milliseconds
-		const newWidthInMs = convertPxToMs(newWidth);
-
-		const resizeData = $elementResizeData;
-
-		const elEndTime = element.playbackStartTime + newWidthInMs;
-
-		// check if an element to the right even exists on the current track
-		const doesElToTheRightExist =
-			resizeData !== undefined && resizeData.nextElBounds.nextRightEl !== undefined;
-
-		// check if the element overlaps with any element to the right, if yes we can't resize further
-		if (doesElToTheRightExist && elEndTime > resizeData.nextElBounds.nextRightEl!) {
-			return;
-		}
-
-		// check if current width + dx is equal or bigger than maxDuration, if yes we can't increase the size further
-		// if maxDuration is undefined the user can resize the element as much as they want to
-		const speed = getTimelineElementSpeed(element);
-		// if the new width is smaller than the minimum width, the element size can't be decreased further
-		if (
-			(element.maxDuration && newWidthInMs * speed > element.maxDuration) ||
-			newWidthInMs < CONSTS.timelineElementMinWidthMs
-		) {
-			return;
-		}
-
-		// only move the mouse anchor after the resize was accepted
-		resizeStartPosition = e.x;
-
-		// increase/decrease size of element accordingly
-		elementWidth = newWidth;
-
-		// update duration of element in store
-		runTimelineEdit(() =>
-			timelineTracks.update((tracks) => {
-				const curEl = tracks[rowIndex].elements[elementIndex];
-
-				let newTrimFromEnd = element.trimFromEnd;
-
-				// only update the mediaStartTime when the current element is not an image
-				if (elementUsesSourceTiming(element) && resizeStartWidth) {
-					newTrimFromEnd += Math.round((resizeStartWidth - newWidthInMs) * speed);
-					newTrimFromEnd = Math.max(newTrimFromEnd, 0);
-				}
-
-				const nextElement = {
-					...curEl,
-					duration: newWidthInMs,
-					trimFromEnd: newTrimFromEnd
-				};
-
-				return tracks.map((track, index) =>
-					index === rowIndex
-						? {
-								...track,
-								elements: track.elements.map((item, itemIndex) =>
-									itemIndex === elementIndex ? nextElement : item
-								)
-						  }
-						: track
-				);
-			})
-		);
-
-		resizeStartWidth = newWidthInMs;
-	}
-
-	// handle the first mouse down on an element handle
-	function onHandleMouseDown(e: MouseEvent, side: TimelineElementResizeSide) {
-		// avoid the thumb being also moved to where the handle is
-		e.stopPropagation();
-
-		// prevent weird behavior where the element handles are being dragged
-		e.preventDefault();
-
-		if ($isTimelineElementBeingDragged || $isThumbBeingDragged) {
-			return;
-		}
-
-		// set current element as selected when starting to resize
+		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 		selectedElement.set({ elementId: element.elementId, elementType: element.type });
+		if (!timelineHistory.begin()) return;
 
-		// get the end time of the next element to the left
-		const leftElEndTime = getNextLeftElementEndTime(rowIndex, elementIndex);
-
-		// get the start time of the next element to the right
-		const rightElStartTime = getNextRightElementStartTime(rowIndex, elementIndex);
-
-		if (onlyPrimaryButtonClicked(e) && !$isThumbBeingDragged) {
-			// all pointermove resize updates commit as one undoable gesture
-			timelineHistory.begin();
-			isTimelineElementBeingResized.set(true);
-			elementResizeData.set({
-				side,
-				timelineElementId: element.elementId,
-				nextElBounds: { nextLeftEl: leftElEndTime, nextRightEl: rightElStartTime }
-			});
-
-			// initially set the starting position of the mouse so we can use it for the mouse move event
-			resizeStartPosition = e.x;
-
-			const elementWidthInMs = convertPxToMs(elementWidth);
-
-			// keep track of the starting duration/width so we set it on mouse down
-			resizeStartWidth = elementWidthInMs;
-		}
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		isTimelineElementBeingResized.set(true);
+		trim = {
+			pointerId: event.pointerId,
+			startX: event.clientX,
+			side,
+			neighbor:
+				side === TimelineElementResizeSide.LEFT
+					? getNextLeftElementEndTime(rowIndex, elementIndex)
+					: getNextRightElementStartTime(rowIndex, elementIndex)
+		};
 	}
-	// #endregion resize
 
-	// get full width in px of current element
-	function getFullWidth() {
-		return convertMsToPx(element.duration + element.trimFromStart + element.trimFromEnd);
+	function updateTrim(event: PointerEvent) {
+		if (!trim || event.pointerId !== trim.pointerId) return;
+
+		const delta = convertPxToMs(event.clientX - trim.startX);
+		draft = trimTimelineElement(element, trim.side, delta, trim.neighbor);
+	}
+
+	function resetTrim() {
+		trim = undefined;
+		draft = undefined;
+		isTimelineElementBeingResized.set(false);
+	}
+
+	function commitTrim(event: PointerEvent) {
+		if (!trim || event.pointerId !== trim.pointerId) return;
+
+		updateTrim(event);
+		const next = draft;
+		resetTrim();
+		if (next && next !== element) {
+			runTimelineEdit(() =>
+				timelineTracks.update((tracks) =>
+					tracks.map((track, index) =>
+						index === rowIndex
+							? {
+									...track,
+									elements: track.elements.map((item) => (item === element ? next : item))
+							  }
+							: track
+					)
+				)
+			);
+		}
+		timelineHistory.commit();
+	}
+
+	function cancelTrim() {
+		if (!trim) return;
+
+		resetTrim();
+		timelineHistory.cancel();
 	}
 </script>
 
@@ -589,7 +360,6 @@
 	on:neodrag:start={onDragStart}
 	on:neodrag={onDrag}
 	on:neodrag:end={onDragEnd}
-	bind:this={elementRef}
 	role="none"
 >
 	<div
@@ -623,8 +393,12 @@
 				{@html element.timelineImage}
 			</div>
 		{:else if element.type === MediaType.Video && element.timelineFrames && element.timelineFrames.length > 0}
-			<TimelineFilmstrip {element} fullWidth={svgFullWidth} leftTrim={svgLeftTrim}
-			></TimelineFilmstrip>
+			<TimelineFilmstrip
+				{element}
+				sourceStart={CONSTS.timelineRowOffset + start - svgLeftTrim}
+				fullWidth={svgFullWidth}
+				leftTrim={svgLeftTrim}
+			/>
 		{:else}
 			<div
 				class="image absolute left-0 top-0 w-full h-full pointer-events-none bg-repeat-x rounded"
@@ -637,21 +411,23 @@
 	</div>
 
 	<!-- element handles to resize an element -->
-	{#if (isSelected || isHovering) && !$isTimelineElementBeingDragged}
-		<div
-			class="timeline-row-element-handle absolute top-0 left-0 h-full z-50 bg-accent-color w-2 cursor-ew-resize rounded-l"
-			on:mousemove={onResizeLeft}
-			on:mousedown={(e) => onHandleMouseDown(e, TimelineElementResizeSide.LEFT)}
-			role="button"
-			tabindex="0"
-		></div>
-		<div
-			class="timeline-row-element-handle absolute top-0 left-[calc(100%-8px)] h-full z-50 bg-accent-color w-2 cursor-ew-resize rounded-r"
-			on:mousemove={onResizeRight}
-			on:mousedown={(e) => onHandleMouseDown(e, TimelineElementResizeSide.RIGHT)}
-			role="button"
-			tabindex="0"
-		></div>
+	{#if (trim || isSelected || isHovering) && !$isTimelineElementBeingDragged}
+		{#each [TimelineElementResizeSide.LEFT, TimelineElementResizeSide.RIGHT] as side}
+			<div
+				class="timeline-row-element-handle absolute top-0 h-full z-50 bg-accent-color w-2 cursor-ew-resize touch-none"
+				class:left-0={side === TimelineElementResizeSide.LEFT}
+				class:rounded-l={side === TimelineElementResizeSide.LEFT}
+				class:right-0={side === TimelineElementResizeSide.RIGHT}
+				class:rounded-r={side === TimelineElementResizeSide.RIGHT}
+				on:pointerdown|stopPropagation|preventDefault={(event) => beginTrim(event, side)}
+				on:pointermove={updateTrim}
+				on:pointerup={commitTrim}
+				on:pointercancel={cancelTrim}
+				on:lostpointercapture={cancelTrim}
+				role="button"
+				tabindex="0"
+			></div>
+		{/each}
 	{/if}
 </div>
 

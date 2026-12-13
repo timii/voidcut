@@ -1,7 +1,4 @@
-/**
- * This file is the abstract layer between the worker functions and components or files using the persistence utils
- */
-
+import { clear, getMany, setMany } from 'idb-keyval';
 import { get, type Writable } from 'svelte/store';
 import {
 	availableMedia,
@@ -14,17 +11,9 @@ import {
 } from '../../../stores/store';
 import { CONSTS } from '../consts';
 import { normalizeTimelineTracks } from '../timeline-settings.utils';
-import {
-	readItem,
-	updateItem,
-	writeItem,
-	readManyItems,
-	clearItems
-} from './persistence.worker.js';
 import { timelineHistory } from '../timeline-history.utils';
 
-// map of each store value that is being saved in local storage with their corresponding key
-const storeNamesMap = new Map<string, Writable<unknown>>([
+const stores = new Map<string, Writable<unknown>>([
 	[CONSTS.tracksStorageKey, timelineTracks],
 	[CONSTS.mediaStorageKey, availableMedia],
 	[CONSTS.timelineScaleStorageKey, currentTimelineScale],
@@ -32,95 +21,71 @@ const storeNamesMap = new Map<string, Writable<unknown>>([
 	[CONSTS.lastSaveStorageKey, lastSaveTime]
 ]);
 
-// initialize the persistence webworker
-export async function initPersistenceWorker() {
-	// create the worker and properly resolve worker in a production build for vite. This ensures that the correct path is used after the build
-	new Worker(new URL('./persistence.worker.js', import.meta.url), { type: 'module' });
-}
+// edits replace arrays, so unchanged media can stay in IndexedDB without another structured clone
+const saved = new Map<string, unknown>();
+let pending = Promise.resolve();
 
-// setup interval when to update the last state in storage
-export async function setupBackupInterval() {
-	setInterval(async () => {
-		// don't write current state into local storage in specific cases
-		if (get(restoreStateOverlayOpen) || get(exportOverlayOpen)) {
-			return;
+export function setupBackupInterval() {
+	const timer = setInterval(() => {
+		if (!get(restoreStateOverlayOpen) && !get(exportOverlayOpen)) {
+			updateState().catch((error) => console.error('Unable to back up project', error));
 		}
-
-		const d = new Date();
-		// update time for last save with current time
-		// do it before updating the state to also persist the newest time and date value in storage
-		lastSaveTime.set(d.toLocaleString());
-
-		// update storage with current store values
-		await updateState();
 	}, 10000);
+
+	return () => clearInterval(timer);
 }
 
-// write current state into local storage
-export async function updateState() {
-	// get store value for each map element and write it into local storage using the map key
-	for (const [key, value] of storeNamesMap.entries()) {
-		const storeValue = get(value);
+async function saveChanges() {
+	const changes: [string, unknown][] = [];
+	for (const [key, store] of stores) {
+		if (key === CONSTS.lastSaveStorageKey) continue;
 
-		// read value from current key
-		const valueExist = await readItem(key);
-
-		// if key/value exists update it
-		if (valueExist !== undefined) {
-			await updateItem(key, storeValue);
-		}
-		// else add the new key
-		else {
-			await writeItem(key, storeValue);
-		}
+		const value = get(store);
+		if (saved.get(key) !== value) changes.push([key, value]);
 	}
+	if (!changes.length) return;
+
+	// acknowledge only the snapshot that actually committed, including its timestamp
+	const timestamp = new Date().toLocaleString();
+	await setMany([...changes, [CONSTS.lastSaveStorageKey, timestamp]]);
+	for (const [key, value] of changes) saved.set(key, value);
+	lastSaveTime.set(timestamp);
 }
 
-// get last saved state from storage and log it into console
-export async function getState() {
-	return await readManyItems([...storeNamesMap.keys()]);
+export function updateState() {
+	pending = pending.then(saveChanges, saveChanges);
+	return pending;
 }
 
-// restore last state from local storage and update the store variables
+export function getState() {
+	return getMany([...stores.keys()]);
+}
+
 export async function restoreLastState() {
-	// get all storage values
-	const storageValues = await readManyItems([...storeNamesMap.keys()]);
+	restoreStateOverlayOpen.set(true);
+	try {
+		const values = await getState();
+		if (values.some((value) => value === undefined)) return;
 
-	// write storage value into corresponding store
-	Array.from(storeNamesMap.entries()).forEach(
-		([key, store]: [string, Writable<unknown>], i: number) => {
-			if (storageValues !== undefined) {
-				const value =
-					key === CONSTS.tracksStorageKey
-						? normalizeTimelineTracks(storageValues[i])
-						: storageValues[i];
-				store.set(value);
-			}
+		let index = 0;
+		for (const [key, store] of stores) {
+			const raw = values[index++];
+			const value = key === CONSTS.tracksStorageKey ? normalizeTimelineTracks(raw) : raw;
+			store.set(value);
+			saved.set(key, value);
 		}
-	);
-
-	// restored projects start a new session baseline instead of mixing incompatible snapshots
-	timelineHistory.reset();
-
-	// hide dialog after everything has been restored
-	restoreStateOverlayOpen.set(false);
-}
-
-// check if a saved state is available in local storage
-export async function isLastStateAvailableInStorage(): Promise<boolean> {
-	// check if any value is undefined
-	let noUndefinedValue = true;
-	for (const key of storeNamesMap.keys()) {
-		const storageValue = await readItem(key);
-
-		if (storageValue === undefined) {
-			noUndefinedValue = false;
-			break;
-		}
+		timelineHistory.reset();
+	} finally {
+		restoreStateOverlayOpen.set(false);
 	}
-	return noUndefinedValue;
 }
 
-export async function clearStorage() {
-	await clearItems();
+export function clearStorage() {
+	async function clearSavedProject() {
+		await clear();
+		saved.clear();
+	}
+
+	pending = pending.then(clearSavedProject, clearSavedProject);
+	return pending;
 }

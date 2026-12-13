@@ -129,17 +129,6 @@ export interface ITimelineElementBounds {
 	end: number; // end of the timeline element (in milliseconds)
 }
 
-export interface ITimelineNextElementBounds {
-	nextLeftEl: number | undefined; // the amount of milliseconds where the next element is to the left, undefined if no element to the left
-	nextRightEl: number | undefined; // the amount of milliseconds where the next element is to the right, undefined if no element to the right
-}
-
-export interface ITimelineElementResizeData {
-	side: TimelineElementResizeSide; // which side of the timeline element is being resized
-	timelineElementId: string; // the unique id of the element that is bein resized
-	nextElBounds: ITimelineNextElementBounds; // the bounds of the next elements to the left and right
-}
-
 export interface ISelectedElement {
 	elementId: string; // the elementId of the selected element
 	elementType?: TimelineElementType; // what type of timeline element is selected

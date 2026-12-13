@@ -18,7 +18,7 @@ export async function generateAudioWaveformTimelineImage(file: File, width?: num
     // get only the left channel (mono) waveform data points (array of numbers from -1 to +1)
     const samples = audioBuffer.getChannelData(0);
 
-    const imageWidth = width ?? 200
+    const imageWidth = Math.max(1, Math.round(width ?? 200))
 
     // downsample to have less data points
     const waveform = downsample(samples, imageWidth);
@@ -46,7 +46,7 @@ function downsample(samples: Float32Array, amount: number): number[] {
         downsampled.push(sum / blockSize);
     }
 
-    const max = Math.max(...downsampled);
+    const max = downsampled.reduce((peak, sample) => Math.max(peak, sample), 0) || 1;
     // normalize everything to range from 0 to 1.
     return downsampled.map(v => v / max);
 }
@@ -54,30 +54,13 @@ function downsample(samples: Float32Array, amount: number): number[] {
 // generate the svg paths from a given array of samples and fit the svg into given dimensions
 function generateSVG(samples: number[], width: number, height = CONSTS.timelineRowElementHeight, color = '#ff981a') {
     const halfHeight = height / 2;
-    const roundedAmount = 1
+    // draw all amplitude bars in one path to keep long clips cheap to move and trim
+    const bars = samples.map((value, index) => {
+        if (!value) return '';
+        const y = (1 - value) * halfHeight;
+        return `M${index + 0.5} ${y.toFixed(2)}V${(height - y).toFixed(2)}`;
+    }).join('');
 
-    // calculate the bar width so each bar takes up the same amount of space along the x axis
-    const barWidth = width / samples.length;
-
-    const bars = samples.map((v, i) => {
-        // calculate the position along the x and y axis
-        const x = i * barWidth;
-        const y = (1 - v) * halfHeight;
-
-        // calculate the rectangle height by using the amplitude of each sample 
-        const barHeight = v * height;
-
-        // for each data point in the samples draw a rectangle at that position to represent the classic "bar" waveform
-        return `<rect 
-            x="${x.toFixed(2)}" 
-            y="${y.toFixed(2)}" 
-            width="${barWidth.toFixed(2)}" 
-            height="${barHeight.toFixed(2)}"
-            fill="${color}" 
-            rx="${roundedAmount}" />`;
-    }).join('\n'); // join every mapped rectangle into one big string 
-
-    // add the created rectangles into one svg
     return `
         <svg 
             class="element-waveform" 
@@ -87,7 +70,7 @@ function generateSVG(samples: number[], width: number, height = CONSTS.timelineR
             viewBox="0 0 ${width} ${height}" 
             xmlns="http://www.w3.org/2000/svg"
         >
-            ${bars}
+            <path d="${bars}" fill="none" stroke="${color}" />
         </svg>
     `;
 }

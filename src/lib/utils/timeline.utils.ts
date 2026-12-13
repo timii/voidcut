@@ -3,7 +3,6 @@ import {
     type ITimelineElement,
     type ITimelineElementBounds,
     type ITimelineTrack,
-    TimelineElementResizeSide,
     TimelineDropArea
 } from "$lib/interfaces/Timeline";
 import { get } from "svelte/store";
@@ -20,14 +19,11 @@ import {
     timelineTracks,
     maxTimelineScale,
     minTimelineScale,
-    possibleScaleValues,
-    elementResizeData
+    possibleScaleValues
 } from "../../stores/store";
 import { CONSTS } from "./consts";
 import { onlyPrimaryButtonClicked, convertPxToMs, generateId } from "./utils";
 import { getDraggedMedia, handleTimelineMediaDrop } from "./file.utils";
-
-let timelineScrollContainer: Element | null
 
 // read media data from dropped element and prepare it to pass it on 
 export function mediaDropOnTimeline(e: DragEvent, dropArea: TimelineDropArea, rowIndex?: number, startTime?: number) {
@@ -38,60 +34,6 @@ export function mediaDropOnTimeline(e: DragEvent, dropArea: TimelineDropArea, ro
     if (e.type !== 'drop') return;
     const media = getDraggedMedia(e.dataTransfer);
     if (media) handleTimelineMediaDrop(media, dropArea, rowIndex, startTime);
-}
-
-// checks whether to resize on the left or right side of the element  
-export function handleElementResizing(e: MouseEvent) {
-    // avoid the thumb being also moved to where the handle is
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-
-    // don't resize if another element or the thumb is being dragged
-    // don't resize unless only the primary button is clicked
-    if (
-        get(isTimelineElementBeingDragged) ||
-        get(isThumbBeingDragged) ||
-        !onlyPrimaryButtonClicked(e)
-    ) {
-        return;
-    }
-
-    const elResizeData = get(elementResizeData)
-
-    // if no resize side is given we can't decide what side to handle
-    if (!elResizeData) {
-        return
-    }
-
-    const eventDetail = { detail: { event: e, elementId: elResizeData.timelineElementId } }
-
-    // handle left side resizing
-    if (elResizeData.side === TimelineElementResizeSide.LEFT) {
-        // create and dispatch custom event with the mouse event in the detail. The TimelineRowElement component listens to the event and handles the resizing
-        const event = new CustomEvent(CONSTS.customEventNameElementResizeLeft, eventDetail);
-        window.dispatchEvent(event);
-    }
-
-    // handle right side resizing
-    if (elResizeData.side === TimelineElementResizeSide.RIGHT) {
-        // create and dispatch custom event with the mouse event in the detail. The TimelineRowElement component listens to the event and handles the resizing
-        const event = new CustomEvent(CONSTS.customEventNameElementResizeRight, eventDetail);
-        window.dispatchEvent(event);
-
-    }
-}
-
-// check if given element id matches resized element id
-export function isCurrentElementBeingResized(el: ITimelineElement): boolean {
-    const elResizeData = get(elementResizeData)
-
-    // if no resize data is given there is no element being resized right now so we return false
-    if (!elResizeData) {
-        return false
-    }
-
-    // return if the id in the store matches the given id
-    return elResizeData.timelineElementId === el.elementId
 }
 
 // calculate amount the timeline needs to be scrolled by when the thumb reaches the edge (i.e. during playback)
@@ -125,15 +67,6 @@ export function moveTimelineThumb(e: MouseEvent, keepSelectedElement = false) {
     // if an element is selected reset it if the thumb is moved and we don't want to keep the selected element
     if (isAnElementSelected() && !keepSelectedElement) {
         selectedElement.set({ elementId: '', elementType: undefined })
-    }
-
-    const thumbBoundingRect = document.getElementById('timeline-thumb')?.getBoundingClientRect()
-    if (!thumbBoundingRect) {
-        return
-    }
-
-    if (!timelineScrollContainer) {
-        timelineScrollContainer = document.getElementById('timeline-scroll-container')
     }
 
     const hs = get(horizontalScroll)

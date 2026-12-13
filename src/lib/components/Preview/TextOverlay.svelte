@@ -48,6 +48,8 @@
 	let frameWidth = 0;
 	let frameHeight = 0;
 	let dpr = 1;
+	let translation = '';
+	let resized: TextOverlayGeometry | undefined;
 	let gesture:
 		| {
 				pointerId: number;
@@ -59,7 +61,8 @@
 		| undefined;
 
 	$: selected = $selectedElement.elementId === element.elementId;
-	$: element.settings, $previewAspectRatio, frameWidth, frameHeight, dpr, draw();
+	$: box = resized ?? element.settings;
+	$: element.settings, resized, $previewAspectRatio, frameWidth, frameHeight, dpr, draw();
 	$: if ($previewPlaying && gesture) {
 		cancelGesture();
 	}
@@ -85,7 +88,7 @@
 		const [ratioWidth, ratioHeight] = $previewAspectRatio.split('/').map(Number);
 		renderTextOverlay(
 			context,
-			element.settings,
+			resized ? { ...element.settings, ...resized } : element.settings,
 			ratioWidth / ratioHeight,
 			frameWidth,
 			frameHeight,
@@ -143,18 +146,31 @@
 		updateGeometry(geometry);
 	}
 
-	function updateGesture(event: PointerEvent) {
+	function gestureGeometry(event: PointerEvent) {
 		if (!gesture || event.pointerId !== gesture.pointerId || frameWidth <= 0 || frameHeight <= 0) {
 			return;
 		}
 
-		const geometry = applyTextOverlayGesture(
+		return applyTextOverlayGesture(
 			gesture.geometry,
 			gesture.type,
 			(event.clientX - gesture.startX) / frameWidth,
 			(event.clientY - gesture.startY) / frameHeight
 		);
-		updateGeometry(geometry);
+	}
+
+	function updateGesture(event: PointerEvent) {
+		const geometry = gestureGeometry(event);
+		if (!gesture || !geometry) return;
+
+		// moving changes neither the glyphs nor their wrapping
+		if (gesture.type === 'move') {
+			const dx = (geometry.x - gesture.geometry.x) * frameWidth;
+			const dy = (geometry.y - gesture.geometry.y) * frameHeight;
+			translation = `translate(${dx}px, ${dy}px)`;
+		} else {
+			resized = geometry;
+		}
 	}
 
 	function updateGeometry(geometry: TextOverlayGeometry) {
@@ -179,8 +195,25 @@
 			return;
 		}
 
-		gesture = undefined;
+		const geometry = gestureGeometry(event);
+		const start = gesture.geometry;
+		resetGesture();
+		if (
+			geometry &&
+			(geometry.x !== start.x ||
+				geometry.y !== start.y ||
+				geometry.width !== start.width ||
+				geometry.height !== start.height)
+		) {
+			updateGeometry(geometry);
+		}
 		timelineHistory.commit();
+	}
+
+	function resetGesture() {
+		gesture = undefined;
+		translation = '';
+		resized = undefined;
 	}
 
 	function cancelGesture() {
@@ -188,7 +221,7 @@
 			return;
 		}
 
-		gesture = undefined;
+		resetGesture();
 		timelineHistory.cancel();
 	}
 
@@ -231,17 +264,19 @@
 	bind:this={frameRef}
 	class="absolute inset-0 pointer-events-none"
 	style="z-index: {zIndex};"
+	style:transform={translation}
 	on:pointermove={updateGesture}
 	on:pointerup={commitGesture}
 	on:pointercancel={cancelGesture}
+	on:lostpointercapture={cancelGesture}
 	role="presentation"
 >
 	<canvas bind:this={canvasRef} class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
 	<div
 		class:selected
 		class="text-hit-area absolute bg-transparent p-0"
-		style="left: {element.settings.x * 100}%; top: {element.settings.y * 100}%; width: {element
-			.settings.width * 100}%; height: {element.settings.height * 100}%;"
+		style="left: {box.x * 100}%; top: {box.y * 100}%; width: {box.width *
+			100}%; height: {box.height * 100}%;"
 		aria-label="Select and move text overlay"
 		aria-disabled={$previewPlaying}
 		role="button"
@@ -265,7 +300,7 @@
 					style={handle.style}
 					aria-label={`Resize text ${handle.type}`}
 					on:pointerdown|stopPropagation={(event) => beginGesture(event, handle.type)}
-					on:keydown|stopPropagation={(event) => applyKeyboardGeometry(event, handle.type)}
+					on:keydown={(event) => applyKeyboardGeometry(event, handle.type)}
 				></button>
 			{/each}
 		{/if}
@@ -276,6 +311,7 @@
 	.text-hit-area {
 		border: 1px solid transparent;
 		cursor: move;
+		touch-action: none;
 		pointer-events: auto;
 	}
 

@@ -8,7 +8,7 @@
 
 	// clear local storage, mainly used for testing
 	async function onClearStorage() {
-		clearStorage();
+		await clearStorage();
 
 		// reload page after clearing storage
 		location.reload();

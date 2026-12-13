@@ -130,7 +130,8 @@
 			height: {CONSTS.timelineRowElementHeight}px; 
 			width: {elementWidth}px; 
 			display: {elementHoveredOverRow && $isTimelineElementBeingDragged ? 'unset' : 'none'};
-			left: {dropZonePositionLeft}px;
+			left: 0;
+			transform: translateX({dropZonePositionLeft}px);
 		"
 	></div>
 	<!-- use the elementId of each element as the unqiue key to use when the data changes -->
