@@ -71,6 +71,12 @@ export async function restoreLastState() {
 		for (const [key, store] of stores) {
 			const raw = values[index++];
 			const value = key === CONSTS.tracksStorageKey ? normalizeTimelineTracks(raw) : raw;
+			// earlier versions could save a zero scale after fitting a long timeline
+			if (key === CONSTS.timelineScaleStorageKey && (!Number.isFinite(raw) || raw <= 0)) {
+				currentTimelineScale.set(CONSTS.timelineStartingScale);
+				saved.delete(key);
+				continue;
+			}
 			store.set(value);
 			saved.set(key, value);
 		}

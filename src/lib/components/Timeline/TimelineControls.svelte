@@ -3,8 +3,9 @@
 		currentPlaybackTime,
 		currentTimelineScale,
 		maxPlaybackTime,
+		maxTimelineScale,
+		minTimelineScale,
 		previewPlaying,
-		scaleFitToScreen,
 		selectedElement,
 		timelineTracks,
 		windowWidth
@@ -21,13 +22,9 @@
 	import { generateId } from '$lib/utils/utils';
 	import { CONSTS } from '$lib/utils/consts';
 	import {
-		doesElementExistInTimeline,
 		getIndexOfSelectedElementInTracks,
 		getNextHigherScale,
 		getNextLowerScale,
-		isAnElementSelected,
-		isAtMaxTimelineScale,
-		isAtMinTimelineScale,
 		moveElementToAdjacentRow,
 		thumbOverSelectedElement
 	} from '$lib/utils/timeline.utils';
@@ -40,69 +37,37 @@
 	} from '$lib/utils/timeline-actions.utils';
 	import { runTimelineEdit } from '$lib/utils/timeline-history.utils';
 
-	// update controls when different store values change
-	$: $selectedElement, updateControls();
-	$: $currentPlaybackTime, updateControls();
-	$: $previewPlaying, updateControls();
-	$: $timelineTracks, updateControls();
-	$: $currentTimelineScale, updateControls();
-
-	let disableDelete = false;
-	let disableSplit = false;
-	let disableScaleIncrease = false;
-	let disableScaleDecrease = false;
-	let disableLeftButtons = false;
-	let disableRightButtons = false;
-
-	function updateControls() {
-		const playbackRunning = $previewPlaying;
-
-		// disable the delete button if no element is selected, the playback is running or no element is in timeline
-		disableDelete = playbackRunning;
-		// disable the split button if the thumb is not over the selected element, the playback is running or no element is in timeline
-		disableSplit = thumbOverSelectedElement() === -1 || playbackRunning;
-		// disable scale increase when we are already at the max timeline scale
-		disableScaleIncrease = isAtMaxTimelineScale();
-		// disable scale decrease when we are already at the min timeline scale
-		disableScaleDecrease = isAtMinTimelineScale();
-		// disable right buttons if no element exists in timeline
-		disableRightButtons = !doesElementExistInTimeline();
-		// disable left buttons if no element is selected or not elemens exists in timeline
-		disableLeftButtons = !isAnElementSelected() || !doesElementExistInTimeline();
-	}
+	$: disableDelete = $previewPlaying;
+	$: disableSplit =
+		$previewPlaying ||
+		thumbOverSelectedElement($selectedElement.elementId, $timelineTracks, $currentPlaybackTime) ===
+			-1;
+	$: disableScaleIncrease = $currentTimelineScale >= $maxTimelineScale;
+	$: disableScaleDecrease = $currentTimelineScale <= $minTimelineScale;
+	$: disableRightButtons = !$timelineTracks.length;
+	$: disableLeftButtons = !$selectedElement.elementId || disableRightButtons;
 
 	function increaseTimelineScale() {
-		if ($scaleFitToScreen) {
-			// get the next "normal" scale value higher than the current custom value
-			currentTimelineScale.set(getNextHigherScale());
-			scaleFitToScreen.set(false);
-		} else {
-			currentTimelineScale.update((value) => value * 2);
-		}
+		currentTimelineScale.set(getNextHigherScale());
 	}
 
 	function decreaseTimelineScale() {
-		if ($scaleFitToScreen) {
-			// get the next "normal" scale value lower than the current custom value
-			currentTimelineScale.set(getNextLowerScale());
-			scaleFitToScreen.set(false);
-		} else {
-			currentTimelineScale.update((value) => value / 2);
-		}
+		currentTimelineScale.set(getNextLowerScale());
 	}
 
 	function fitScaleToScreen() {
 		const maxPlayback = $maxPlaybackTime;
-		const width = $windowWidth;
+		const scroll = document.getElementById('timeline-scroll-container');
+		const width = (scroll?.clientWidth ?? $windowWidth) - CONSTS.timelineRowOffset;
 
 		// convert the max playback time (+ plus a small buffer to have some space on the right edge) from milliseconds into seconds
 		const maxPlaybackInS = Math.ceil(msToS(maxPlayback + 500));
 
-		// calculate the new scale by checking how often the max playback (in seconds) can fit into the current window width
-		const newScale = Math.floor(width / maxPlaybackInS);
-
-		currentTimelineScale.set(newScale);
-		scaleFitToScreen.set(true);
+		// for long projects even one pixel per second can exceed the viewport
+		if (width <= 0) return;
+		const fit = width / maxPlaybackInS;
+		currentTimelineScale.set(Math.floor(fit) || fit);
+		if (scroll) scroll.scrollLeft = 0;
 	}
 
 	// move forward means up and move backward means down in the timeline
@@ -119,7 +84,6 @@
 			)
 		);
 	}
-
 </script>
 
 <div class="flex flex-row px-2 py-[6px] timeline-controls items-center">

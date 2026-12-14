@@ -75,3 +75,69 @@ test('restore a committed drag even when the encoder is offline', async ({ page 
 	await expect(overlay).toBeVisible();
 	expect(await bounds(overlay)).toEqual(moved);
 });
+
+test('clip moves snap, cancel and commit as a single edit', async ({ page }) => {
+	const clip = page.locator('.text-clip');
+	const initial = await bounds(clip);
+	const x = initial.x + 50;
+	const y = initial.y + 25;
+	const marker = page.locator('.clone-drop-zone:visible');
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 2, y);
+	await expect(marker).toHaveCount(0);
+	await page.mouse.move(x + 15, y);
+	expect((await bounds(marker)).x).toBe(initial.x);
+	await page.mouse.move(x + 40, y);
+	expect((await bounds(marker)).x).toBe(initial.x + 40);
+	await clip
+		.locator('.timeline-row-element-drag-area')
+		.dispatchEvent('pointercancel', { pointerId: 1 });
+	await page.mouse.up();
+	await expect(marker).toHaveCount(0);
+	expect(await bounds(clip)).toEqual(initial);
+
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 60, y);
+	await page.mouse.up();
+	await expect(clip).toHaveAttribute('data-element-offset', '1500');
+	await page.keyboard.press('ControlOrMeta+z');
+	expect(await bounds(clip)).toEqual(initial);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(clip).toHaveCount(0);
+});
+
+test('dropping on a divider preserves clip timing and undo restores the row', async ({ page }) => {
+	await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+	const clips = page.locator('.text-clip');
+	await expect(clips).toHaveCount(2);
+	const second = clips.nth(1);
+	const initial = await bounds(second);
+	const divider = await bounds(page.locator('.track-divider').last());
+	await page.mouse.move(initial.x + 50, initial.y + 25);
+	await page.mouse.down();
+	await page.mouse.move(initial.x + 85, divider.y + 6);
+	await page.mouse.up();
+	await expect(page.locator('.timeline-row')).toHaveCount(2);
+	expect((await bounds(second)).x).toBe(initial.x);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(page.locator('.timeline-row')).toHaveCount(1);
+	expect(await bounds(second)).toEqual(initial);
+});
+
+test('playback stops at the last frame and restarts after skipping back', async ({ page }) => {
+	const clip = await bounds(page.locator('.text-clip'));
+	const ruler = await bounds(page.locator('.timeline-ruler'));
+	const play = page.getByRole('button', { name: 'Play', exact: true });
+	await page.mouse.click(clip.x + clip.width - 11, ruler.y + 10);
+	await play.click();
+	await expect(play).toBeDisabled();
+	const thumb = page.locator('#timeline-thumb');
+	expect((await bounds(thumb)).x + 6).toBe(clip.x + clip.width);
+	await page.getByRole('button', { name: 'Skip To Start' }).click();
+	expect((await bounds(thumb)).x + 6).toBe(clip.x);
+	await play.click();
+	await page.getByRole('button', { name: 'Pause', exact: true }).click();
+	await expect(play).toBeEnabled();
+});

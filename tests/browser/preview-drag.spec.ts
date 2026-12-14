@@ -153,6 +153,12 @@ for (const clips of [1, 10]) {
 			}
 
 			await expectPosition(box.x + 180, box.y + 90);
+			if (clips === 10 && rate === 1 && process.env.VOIDCUT_CAPTURE) {
+				await page.screenshot({
+					path: process.env.VOIDCUT_CAPTURE + '/mixed.png',
+					animations: 'disabled'
+				});
+			}
 			await page.keyboard.press('ControlOrMeta+z');
 			await expectPosition(box.x, box.y);
 			await page.keyboard.press('ControlOrMeta+Shift+z');

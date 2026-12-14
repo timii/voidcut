@@ -2,61 +2,31 @@
 	import { CONSTS } from '$lib/utils/consts';
 	import { formatTime } from '$lib/utils/time.utils';
 	import { moveTimelineThumb } from '$lib/utils/timeline.utils';
-	import { convertMsToPx, getTailwindVariables } from '$lib/utils/utils';
-	import { currentTimelineScale, maxPlaybackTime, windowWidth } from '../../../stores/store';
+	import {
+		currentTimelineScale,
+		horizontalScroll,
+		maxPlaybackTime,
+		windowWidth
+	} from '../../../stores/store';
 
-	export let amountOfTicks = 30;
+	// keep the full scroll range but render only the current window and one block on either side
+	const buffer = 256;
+	$: scale = $currentTimelineScale;
+	$: content = Math.max(
+		$windowWidth,
+		Math.round(($maxPlaybackTime * scale) / CONSTS.secondsMultiplier)
+	);
+	$: seconds = Math.ceil((content + 80) / scale);
+	$: block = Math.floor($horizontalScroll / buffer);
+	$: labelStep = Math.ceil(CONSTS.timelineStartingScale / scale);
+	$: tickStep = Math.ceil(labelStep / 2);
+	$: first = Math.max(0, Math.floor(((block - 1) * buffer) / scale / tickStep) * tickStep);
+	$: end = Math.min(seconds, Math.ceil(((block + 2) * buffer + $windowWidth) / scale));
+	$: count = Math.max(0, Math.ceil((end - first) / tickStep));
+	$: ticks = Array.from({ length: count }, (_, i) => first + i * tickStep);
 
-	// update the amount of ticks
-	$: updateAmountOfTicks($windowWidth, $currentTimelineScale);
-	$: $maxPlaybackTime, updateAmountOfTicks($windowWidth, $currentTimelineScale);
-
-	const tailwindVariables = getTailwindVariables();
-	const tailwindColors = tailwindVariables.theme.colors;
-
-	function updateAmountOfTicks(widthInPx: number, scale: number) {
-		// get the max playback time and convert it ms
-		const maxPlayback = $maxPlaybackTime;
-		const maxPlaybackInPx = convertMsToPx(maxPlayback);
-
-		// check what value is bigger between the window size and the max playback (+ a small buffer)
-		const biggerValue = Math.max(widthInPx + 80, maxPlaybackInPx + 80);
-
-		// calculate how many ticks can fit into the current max width using the scale as the width of each tick
-		amountOfTicks = Math.ceil(biggerValue / scale);
-	}
-
-	// ignore the hovered element
 	function onHoverElement(e: DragEvent) {
 		e.stopPropagation();
-	}
-
-	// handle when to show a tick
-	function handleTickShow(index: number): string {
-		const currentScale = $currentTimelineScale;
-
-		if (currentScale >= 20) {
-			// show a tick every second
-			return 'unset';
-		} else {
-			// show a tick for every label and between every label
-			const n = Math.ceil(CONSTS.timelineStartingScale / currentScale / 2);
-			return (index % n) / 2 === 0 ? 'unset' : 'hidden';
-		}
-	}
-
-	// handle when to show tick labels
-	function handleTickLabel(index: number): string {
-		const currentScale = $currentTimelineScale;
-
-		if (currentScale >= CONSTS.timelineStartingScale) {
-			// show a number every tick
-			return formatTime(index * CONSTS.secondsMultiplier, false);
-		} else {
-			// show a number every nth tick where every time the scale halfs we double n
-			const n = Math.ceil(CONSTS.timelineStartingScale / currentScale);
-			return index % n === 0 ? formatTime(index * CONSTS.secondsMultiplier, false) : '';
-		}
 	}
 
 	function handleThumbMove(e: MouseEvent) {
@@ -68,26 +38,30 @@
 </script>
 
 <div
-	class="timeline-ruler sticky top-0 left-0 h-7 pl-5 bg-background-highlight border-ruler-color border-t-2 flex z-[1] cursor-grab select-none w-fit min-w-full"
+	class="timeline-ruler sticky top-0 h-7 pl-5 bg-background-highlight border-ruler-color border-t-2 z-[1] cursor-grab select-none min-w-full"
+	style:width="{seconds * scale + CONSTS.timelineRowOffset}px"
 	on:mousedown={handleThumbMove}
-	on:mousemove={handleThumbMove}
 	on:pointermove={handleThumbMove}
 	on:dragenter={onHoverElement}
 	on:dragover={onHoverElement}
 	role="none"
 >
-	{#each { length: amountOfTicks } as _, i (i)}
+	{#each ticks as second (second)}
 		<div
-			class="flex flex-col items-start timeline-ruler-block"
-			style="width: {$currentTimelineScale}px;"
+			class="absolute top-0 flex flex-col items-start timeline-ruler-block"
+			style:left="{CONSTS.timelineRowOffset + second * scale}px"
 		>
-			<div
-				class="timeline-ruler-tick w-px h-[5px] bg-ruler-color"
-				style="visibility: {handleTickShow(i)};"
-			></div>
-			<div class="timeline-ruler-label text-ruler-color text-xxxs translate-x-[-50%]">
-				{handleTickLabel(i)}
-			</div>
+			<div class="timeline-ruler-tick w-px h-[5px] bg-ruler-color"></div>
+			<!-- custom zoom can place a label between ticks -->
+			{#if second % labelStep < tickStep}
+				{@const label = second - (second % labelStep)}
+				<div
+					class="timeline-ruler-label text-ruler-color text-xxxs translate-x-[-50%] relative"
+					style:left="{(label - second) * scale}px"
+				>
+					{formatTime(label * CONSTS.secondsMultiplier, false)}
+				</div>
+			{/if}
 		</div>
 	{/each}
 </div>

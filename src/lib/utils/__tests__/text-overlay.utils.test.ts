@@ -13,6 +13,7 @@ import {
 	layoutTextOverlay,
 	replaceTextElementSettings,
 	renderTextOverlay,
+	TextWidthCache,
 	scaleTextOverlayLayout,
 	type TextCanvasContext,
 	type TextOverlayGeometry,
@@ -333,6 +334,19 @@ describe('text settings replacement', () => {
 });
 
 describe('canvas text rendering', () => {
+	it('reuses widths until the text, font or loaded font metrics change', () => {
+		const cache = new TextWidthCache();
+		let calls = 0;
+		const context = { font: 'bold 16px sans-serif', measureText: () => ({ width: ++calls }) };
+		expect(cache.measure(context, 'one two', 'one')).toBe(1);
+		expect(cache.measure(context, 'one two', 'one')).toBe(1);
+		context.font = 'italic 16px sans-serif';
+		expect(cache.measure(context, 'one two', 'one')).toBe(2);
+		expect(cache.measure(context, 'one three', 'one')).toBe(3);
+		cache.clear();
+		expect(cache.measure(context, 'one three', 'one')).toBe(4);
+	});
+
 	it('draws styled text, background, clipping, spacing, underline, opacity, and DPR backing units', () => {
 		const calls: string[] = [];
 		const context: TextCanvasContext = {

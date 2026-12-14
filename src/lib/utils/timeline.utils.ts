@@ -15,10 +15,7 @@ import {
     horizontalScroll,
     maxPlaybackTime,
     currentPlaybackTime,
-    currentThumbPosition,
     timelineTracks,
-    maxTimelineScale,
-    minTimelineScale,
     possibleScaleValues
 } from "../../stores/store";
 import { CONSTS } from "./consts";
@@ -34,17 +31,6 @@ export function mediaDropOnTimeline(e: DragEvent, dropArea: TimelineDropArea, ro
     if (e.type !== 'drop') return;
     const media = getDraggedMedia(e.dataTransfer);
     if (media) handleTimelineMediaDrop(media, dropArea, rowIndex, startTime);
-}
-
-// calculate amount the timeline needs to be scrolled by when the thumb reaches the edge (i.e. during playback)
-export function getTimelineScrollAmount(): number {
-    // get current size (in pixels) of one second using the current timeline scale
-    const size = get(currentTimelineScale)
-    // calculate the amount of times the thumb is being updated each second
-    // 1000 is the amount of millisceonds in a second
-    const amountOfThumbUpdates = 1000 / CONSTS.playbackIntervalTimer
-
-    return size / amountOfThumbUpdates
 }
 
 // move the timeline thumb using a given mouse event
@@ -83,7 +69,6 @@ export function moveTimelineThumb(e: MouseEvent, keepSelectedElement = false) {
     }
 
     currentPlaybackTime.set(playbackTime);
-    currentThumbPosition.set(newPos);
 
     if (!get(isThumbBeingDragged)) {
         isThumbBeingDragged.set(true);
@@ -94,12 +79,11 @@ export function getIndexOfSelectedElementInTracks(): ITimelineElementIndeces | u
     return getTimelineElementIndices(get(selectedElement).elementId);
 }
 
-export function getTimelineElementIndices(elementId: string): ITimelineElementIndeces | undefined {
+export function getTimelineElementIndices(elementId: string, tracks = get(timelineTracks)): ITimelineElementIndeces | undefined {
     if (!elementId) {
         return;
     }
 
-    const tracks = get(timelineTracks);
     for (let rowIndex = 0; rowIndex < tracks.length; rowIndex++) {
         const elementIndex = tracks[rowIndex].elements.findIndex(el => el.elementId === elementId);
         if (elementIndex > -1) {
@@ -108,25 +92,10 @@ export function getTimelineElementIndices(elementId: string): ITimelineElementIn
     }
 }
 
-// check if we are currently at the maximum timeline scale
-export function isAtMaxTimelineScale() {
-    return get(currentTimelineScale) >= get(maxTimelineScale)
-}
-
-// check if we are currently at the minimum timeline scale
-export function isAtMinTimelineScale() {
-    return get(currentTimelineScale) <= get(minTimelineScale)
-}
-
 // check if an element is currently selected on the timeline
 export function isAnElementSelected(): boolean {
     const selectedElementRef = get(selectedElement)
     return !!selectedElementRef.elementId
-}
-
-// checks if at least one element exists in the timeline
-export function doesElementExistInTimeline(): boolean {
-    return get(timelineTracks).length > 0
 }
 
 // move a selected element up or down using the timeline row rules
@@ -235,21 +204,15 @@ export function addElementToTimeline(trackEls: ITimelineElement[], newIndex: num
 
 // check if the thumb is currently over the selected element and if yes, return the ms where it is over the element
 // return -1 otherwise
-export function thumbOverSelectedElement(): number {
-    // check if an element is even selected, if not the thumb can't be over the selected element
-    if (!isAnElementSelected()) {
-        return -1
-    }
+export function thumbOverSelectedElement(
+    elementId = get(selectedElement).elementId,
+    tracks = get(timelineTracks),
+    thumbPosition = get(currentPlaybackTime)
+): number {
+    const indices = getTimelineElementIndices(elementId, tracks)
+    if (!indices) return -1
 
-    // get indeces of selected element in timeline
-    const indeces = getIndexOfSelectedElementInTracks()
-
-    if (!indeces) {
-        return -1
-    }
-
-    const tracks = get(timelineTracks)
-    const element = tracks[indeces.rowIndex].elements[indeces.elementIndex]
+    const element = tracks[indices.rowIndex].elements[indices.elementIndex]
 
     // get bounds of selected element
     const elementBounds: ITimelineElementBounds =
@@ -257,9 +220,6 @@ export function thumbOverSelectedElement(): number {
         start: element.playbackStartTime,
         end: element.playbackStartTime + element.duration
     }
-
-    // get current position of timeline thumb in ms
-    const thumbPosition = get(currentPlaybackTime)
 
     // check if the thumb is between start and end bounds of selected element including the mind width offset on both ends to not be able to split element to be less than the minimum width
     const thumbAfterStart = thumbPosition > elementBounds.start + CONSTS.timelineElementMinWidthMs

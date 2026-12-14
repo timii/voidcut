@@ -1,90 +1,53 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import {
-		currentThumbPosition,
 		thumbOffset,
 		currentPlaybackTime,
 		previewPlaying,
-		isThumbBeingDragged,
 		currentTimelineScale,
-		horizontalScroll
+		horizontalScroll,
+		windowWidth
 	} from '../../../stores/store';
-	import { convertMsToPx, isElementFullyScrolled } from '$lib/utils/utils';
 	import { CONSTS } from '$lib/utils/consts';
-	import { getTimelineScrollAmount, moveTimelineThumb } from '$lib/utils/timeline.utils';
-	import { pausePlayback } from '$lib/utils/playback.utils';
+	import { moveTimelineThumb } from '$lib/utils/timeline.utils';
+	import { samplePlaybackTime } from '$lib/utils/playback.utils';
 
-	let thumbOffsetLeft = 0;
 	let thumbElementRef: HTMLElement;
-	let timelineScrollContainer: HTMLElement | null;
-	let timelineScrollAmount = getTimelineScrollAmount();
+	let container: HTMLElement | null;
+	let frame: number;
+	let position = 0;
 
 	onMount(() => {
-		// calculate left offset of thumb element
-		thumbOffsetLeft = thumbElementRef.offsetLeft + Math.round(thumbElementRef.offsetWidth / 2);
-		$thumbOffset = thumbOffsetLeft;
-
-		if (!timelineScrollContainer) {
-			timelineScrollContainer = document.getElementById('timeline-scroll-container');
-		}
+		$thumbOffset = thumbElementRef.offsetLeft + Math.round(thumbElementRef.offsetWidth / 2);
+		container = document.getElementById('timeline-scroll-container');
 	});
+	onDestroy(() => cancelAnimationFrame(frame));
 
-	// update thumb position when timeline scale changes
-	$: onScaleChange($currentTimelineScale);
+	$: setPlaying($previewPlaying);
 
-	// dynamically calculate thumb position when playback time in store updates
-	$: onPlaybackTimeChange($currentPlaybackTime);
-
-	function onScaleChange(scale: number) {
-		const playbackInS = $currentPlaybackTime / CONSTS.secondsMultiplier;
-
-		// calculate new thumb position using the updated scale
-		const newPosition = playbackInS * scale;
-		currentThumbPosition.set(newPosition);
-
-		// update the timeline scroll amount every time the scale changes
-		timelineScrollAmount = getTimelineScrollAmount();
+	function setPlaying(playing: boolean) {
+		cancelAnimationFrame(frame);
+		if (playing) frame = requestAnimationFrame(animate);
 	}
 
-	function onPlaybackTimeChange(_: number) {
-		if ($isThumbBeingDragged) {
-			return;
+	$: if (!$previewPlaying) {
+		position =
+			Math.round(($currentPlaybackTime * $currentTimelineScale) / CONSTS.secondsMultiplier) -
+			$horizontalScroll;
+	}
+
+	function animate() {
+		if (!$previewPlaying) return;
+		const x = (samplePlaybackTime() * $currentTimelineScale) / CONSTS.secondsMultiplier;
+		position = x - $horizontalScroll;
+
+		// only follow the playhead at the viewport edge during playback
+		const edge = $windowWidth - 30;
+		if (container && position > edge) {
+			container.scrollLeft = x - edge;
+			position = edge;
 		}
-
-		// consider horizontal scroll for new thumb position
-		$currentThumbPosition = convertMsToPx($currentPlaybackTime) - $horizontalScroll;
-
-		const thumbBoundingRect = thumbElementRef?.getBoundingClientRect();
-		const scrollContainerBoundingRect = timelineScrollContainer?.getBoundingClientRect();
-
-		if (!thumbBoundingRect || !scrollContainerBoundingRect || !timelineScrollContainer) {
-			return;
-		}
-
-		const timelineFullyScrolled = isElementFullyScrolled(timelineScrollContainer);
-
-		// check if thumb is on the right edge
-		if (
-			scrollContainerBoundingRect.width - thumbBoundingRect.x < 42 &&
-			scrollContainerBoundingRect.width - thumbBoundingRect.x >= 0 &&
-			!timelineFullyScrolled
-		) {
-			timelineScrollContainer.scrollBy({ left: timelineScrollAmount, behavior: 'instant' });
-		}
-
-		// check if thumb is on the left edge
-		if (thumbBoundingRect.x < 42 && thumbBoundingRect.x >= 0) {
-			timelineScrollContainer.scrollBy({ left: -6, behavior: 'smooth' });
-		}
-
-		// if the thumb goes further right than the timeline width stop the playback
-		if (
-			timelineFullyScrolled &&
-			scrollContainerBoundingRect.width - thumbBoundingRect.x < 0 &&
-			$previewPlaying === true
-		) {
-			pausePlayback();
-		}
+		frame = requestAnimationFrame(animate);
 	}
 
 	function onThumbMove(e: MouseEvent) {
@@ -99,14 +62,11 @@
 	class="timeline-thumb w-[12px] h-[calc(100%+28px)] fixed ml-5 z-10 cursor-grab duration-0"
 	id="timeline-thumb"
 	bind:this={thumbElementRef}
-	style="transform: translate({-6 + $currentThumbPosition}px, -28px)"
-	on:mousemove={onThumbMove}
+	style="transform: translate({-6 + position}px, -28px)"
 	on:mousedown={onThumbMove}
 	on:pointermove={onThumbMove}
 	role="none"
 >
-	<!-- on:mousedown={scrollTimeline} -->
-	<!-- on:mouseup={stopScrolling} -->
 	<div class="relative flex flex-col items-center w-full h-full thumb-container">
 		<div
 			class="thumb-header w-full h-[25px] bg-background-ruler rounded-b-[50px] rounded-t-[20px] sticky top-0"

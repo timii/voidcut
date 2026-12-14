@@ -6,6 +6,7 @@
 		applyTextOverlayGesture,
 		getTextOverlayKeyboardDelta,
 		renderTextOverlay,
+		TextWidthCache,
 		replaceTextElementSettings,
 		type TextOverlayGeometry,
 		type TextOverlayGesture
@@ -43,6 +44,7 @@
 		}
 	];
 
+	const widths = new TextWidthCache();
 	let frameRef: HTMLDivElement;
 	let canvasRef: HTMLCanvasElement;
 	let frameWidth = 0;
@@ -92,7 +94,9 @@
 			ratioWidth / ratioHeight,
 			frameWidth,
 			frameHeight,
-			dpr
+			dpr,
+			undefined,
+			widths
 		);
 	}
 
@@ -240,6 +244,7 @@
 		let mounted = true;
 		document.fonts?.ready.then(() => {
 			if (mounted) {
+				widths.clear();
 				draw();
 			}
 		});

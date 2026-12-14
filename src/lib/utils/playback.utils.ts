@@ -2,7 +2,6 @@ import type { IPlayerElement } from '$lib/interfaces/Player';
 import type { ITimelineElementBounds } from '$lib/interfaces/Timeline';
 import { get } from 'svelte/store';
 import { previewPlaying, currentPlaybackTime, maxPlaybackTime } from '../../stores/store';
-import { adjustingInterval } from './adjusting-interval';
 import { CONSTS } from './consts';
 import { MediaType } from '$lib/interfaces/Media';
 import type { IAudioTimelineElementSettings } from '$lib/interfaces/Timeline';
@@ -11,45 +10,46 @@ import {
 	normalizeTimelineElementSettings
 } from './timeline-settings.utils';
 
-let interval: {
-	start: () => void;
-	stop: () => void;
-};
+let clock: { origin: number; published: number; timer: ReturnType<typeof setInterval> } | undefined;
 
-// #region playback
-// stop interval that handles the current playback time
-export function pausePlayback() {
-	previewPlaying.set(false);
-	if (interval) {
-		interval.stop();
+// only the playhead samples between media updates
+export function samplePlaybackTime() {
+	const time = get(currentPlaybackTime);
+	if (!clock) return time;
+	const now = performance.now();
+	if (time !== clock.published) {
+		// a seek starts a new elapsed-time interval
+		clock.origin = now - time;
+		clock.published = time;
 	}
+	return Math.min(get(maxPlaybackTime), Math.round(now - clock.origin));
 }
 
-// create interval that increases current playback time
+export function pausePlayback() {
+	if (clock) {
+		const time = samplePlaybackTime();
+		clearInterval(clock.timer);
+		clock = undefined;
+		currentPlaybackTime.set(time);
+	}
+	previewPlaying.set(false);
+}
+
 export function resumePlayback() {
+	if (clock) return;
+	const time = get(currentPlaybackTime);
+	clock = {
+		origin: performance.now() - time,
+		published: time,
+		timer: setInterval(() => {
+			if (!clock) return;
+			const next = samplePlaybackTime();
+			clock.published = next;
+			currentPlaybackTime.set(next);
+			if (next >= get(maxPlaybackTime)) pausePlayback();
+		}, CONSTS.playbackIntervalTimer)
+	};
 	previewPlaying.set(true);
-	const intervallCallback = () => {
-		const previousValue = get(currentPlaybackTime);
-		const nextValue = previousValue + CONSTS.playbackIntervalTimer;
-
-		// pause playback if its after the max playback time
-		if (nextValue > get(maxPlaybackTime)) {
-			pausePlayback();
-		} else {
-			// increase the current playback time in store by timeout amount
-			currentPlaybackTime.update((value) => value + CONSTS.playbackIntervalTimer);
-		}
-	};
-
-	const doError = () => {
-		// console.warn('The drift exceeded the interval.');
-	};
-
-	// create new interval with callbacks
-	interval = adjustingInterval(intervallCallback, CONSTS.playbackIntervalTimer, doError);
-
-	// manually start the intervals
-	interval.start();
 }
 
 // check if the current playback time is inside given element bounds

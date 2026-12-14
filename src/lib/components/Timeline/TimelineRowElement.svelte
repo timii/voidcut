@@ -1,35 +1,29 @@
 <script lang="ts">
 	import {
-		type ISelectedElement,
-		type ITimelineDraggedElementData,
-		type ITimelineDraggedElementPosition,
+		type ITimelineDraggedElementHover,
 		type ITimelineElement,
 		TEXT_ELEMENT_TYPE,
 		TimelineElementResizeSide
 	} from '$lib/interfaces/Timeline';
 	import { CONSTS } from '$lib/utils/consts';
-	import {
-		convertPxToMs,
-		getRelativeMousePosition,
-		onlyPrimaryButtonClicked
-	} from '$lib/utils/utils';
+	import { convertPxToMs, onlyPrimaryButtonClicked } from '$lib/utils/utils';
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { trimTimelineElement } from '$lib/utils/timeline-trim.utils';
 	import {
 		currentTimelineScale,
-		draggedElementData,
-		draggedElementPosition,
-		draggedOverThreshold,
+		draggedElementHover,
 		hoveredTextClipId,
+		horizontalScroll,
+		verticalScroll,
 		isThumbBeingDragged,
 		isTimelineElementBeingDragged,
 		isTimelineElementBeingResized,
 		selectedElement,
 		timelineTracks
 	} from '../../../stores/store';
-	import { draggable } from '@neodrag/svelte';
-	import type { DragEventData } from '@neodrag/svelte';
+	import { getTimelineDropTarget } from '$lib/utils/timeline-drop.utils';
+	import { dropTimelineElement } from '$lib/utils/drop-timeline-element-handler.utils';
 	import { MediaType } from '$lib/interfaces/Media';
 	import {
 		getNextLeftElementEndTime,
@@ -45,7 +39,7 @@
 	export let elementIndex: number;
 	export let rowIndex: number;
 
-	$: isSelected = getSelectedElement($selectedElement);
+	$: isSelected = $selectedElement.elementId === element.elementId;
 	$: textLabel =
 		element.type === TEXT_ELEMENT_TYPE
 			? getTimelineTextLabel(element.settings.text, element.settings.textCase)
@@ -65,206 +59,95 @@
 	$: visible = draft ?? element;
 	$: pixelsPerMs = $currentTimelineScale / CONSTS.secondsMultiplier;
 	$: start = visible.playbackStartTime * pixelsPerMs;
-	$: position = { x: start, y: 0 };
 	$: elementWidth = visible.duration * pixelsPerMs;
 	$: speed = getTimelineElementSpeed(element);
 	$: svgFullWidth = Math.round(((element.maxDuration ?? element.duration) / speed) * pixelsPerMs);
 	$: svgLeftTrim = Math.round((visible.trimFromStart / speed) * pixelsPerMs);
 
-	let dragging = false;
-	let tracksElBoundRect: DOMRect;
-	let mouseStartPosition:
-		| undefined
-		| { left: number; top: number; mouseXInEl: number; mouseYInEl: number };
-	let mouseStartPositioninTimeline:
-		| undefined
-		| { mouseXInTimeline: number; mouseYInTimeline: number };
-	let elStartPosition: undefined | { left: number; top: number };
+	let drag:
+		| {
+				pointerId: number;
+				x: number;
+				y: number;
+				top: number;
+				rows: number;
+				target?: ITimelineDraggedElementHover;
+		  }
+		| undefined;
+	let dx = 0;
+	let dy = 0;
 	let isHovering = false;
 
 	onDestroy(cancelTrim);
+	onDestroy(cancelDrag);
 
-	function getSelectedElement(el: ISelectedElement) {
-		// return if the element id in the store matches current element id
-		return el.elementId === element.elementId;
-	}
-
-	// #region drag stuff
-	// get the starting mouse position when starting the dragging movement
-	function getMousePosition(e: MouseEvent) {
-		if ($isTimelineElementBeingResized || $isThumbBeingDragged) {
-			return;
-		}
-
-		if (!mouseStartPosition) {
-			if (!tracksElBoundRect) {
-				tracksElBoundRect = getTimelineTracksBoundingRect();
-			}
-			const mousePosInEl = getRelativeMousePosition(e, tracksElBoundRect);
-			if (!elStartPosition) return;
-
-			mouseStartPosition = {
-				left: e.clientX,
-				top: e.clientY,
-				mouseXInEl: mousePosInEl.x - elStartPosition.left,
-				mouseYInEl: mousePosInEl.y - elStartPosition.top
-			};
-			mouseStartPositioninTimeline = {
-				mouseXInTimeline: mouseStartPosition.mouseXInEl + elStartPosition.left,
-				mouseYInTimeline: mouseStartPosition.mouseYInEl + elStartPosition.top
-			};
-
-			isTimelineElementBeingDragged.set(true);
-			dragging = true;
-
-			if (!mouseStartPositioninTimeline) return;
-
-			draggedElementPosition.update(
-				(value) =>
-					({
-						...value,
-						clickedX: mouseStartPositioninTimeline!.mouseXInTimeline,
-						clickedY: mouseStartPositioninTimeline!.mouseYInTimeline
-					}) as ITimelineDraggedElementPosition
-			);
-		}
-	}
-
-	// handle start of dragging an element
-	function onDragStart(e: CustomEvent<DragEventData>) {
-		if ($isTimelineElementBeingResized || $isThumbBeingDragged) {
-			return;
-		}
-
-		isTimelineElementBeingDragged.set(true);
-
-		// update selected element sore value with current element data
-		selectedElement.set({ elementType: element.type, elementId: element.elementId });
-
-		const curEl = e.detail.currentNode;
-		const elDomRect = curEl.getBoundingClientRect();
-		tracksElBoundRect = getTimelineTracksBoundingRect();
-
-		elStartPosition = {
-			left: elDomRect.left - tracksElBoundRect.left,
-			top: elDomRect.top - tracksElBoundRect.top
-		};
-
-		// reset store value
-		draggedElementData.set(null);
-		// set values that we already know of
-		draggedElementData.set({
-			height: elDomRect.height,
-			width: elDomRect.width,
-			elementId: element.elementId,
-			data: element,
-			eventDetail: e.detail,
-			prevTrackIndex: rowIndex,
-			prevElementIndex: elementIndex
-		});
-
-		// draggedElementPosition.set(null);
-		draggedElementPosition.update(
-			(value) =>
-				({
-					...value,
-					left: elStartPosition!.left,
-					top: elStartPosition!.top,
-					startX: e.detail.offsetX,
-					startY: e.detail.offsetY
-				}) as ITimelineDraggedElementPosition
-		);
-	}
-
-	// handles the event while an element is being dragged
-	function onDrag(e: CustomEvent<DragEventData>) {
+	function beginDrag(event: PointerEvent) {
 		if (
-			$isTimelineElementBeingResized ||
-			$isThumbBeingDragged ||
-			!elStartPosition ||
-			!mouseStartPositioninTimeline
+			!onlyPrimaryButtonClicked(event) ||
+			get(isTimelineElementBeingDragged) ||
+			get(isTimelineElementBeingResized) ||
+			get(isThumbBeingDragged)
 		) {
 			return;
 		}
 
-		// check if we already dragged more than the threshold, if not calculate if we now dragged more than the threshold
-		if (!$draggedOverThreshold) {
-			const start = get(draggedElementPosition);
-			if (!start) return;
-			// get the new x and y offset from the dragged element
-			const newOffsetX = e.detail.offsetX;
-			const newOffsetY = e.detail.offsetY;
-
-			// calculate the difference between the new offset and the starting offset
-			const diffX = Math.abs(newOffsetX - start.startX);
-			const diffY = Math.abs(newOffsetY - start.startY);
-
-			// check if element is dragged more than the threshold along either the y or x axis
-			const overThreshold =
-				diffX >= CONSTS.timelineElementThreshold || diffY >= CONSTS.timelineElementThreshold;
-
-			// if dragged over the threshold we update the store value
-			if (overThreshold) {
-				draggedOverThreshold.set(overThreshold);
-				isTimelineElementBeingDragged.set(true);
-			} else {
-				return;
-			}
-		}
-
-		draggedElementPosition.update(
-			(value) =>
-				({
-					...value,
-					left: e.detail.offsetX + CONSTS.timelineRowOffset,
-					top: e.detail.offsetY + CONSTS.timelineRowOffset,
-					clickedX: mouseStartPositioninTimeline!.mouseXInTimeline + e.detail.offsetX,
-					clickedY: mouseStartPositioninTimeline!.mouseYInTimeline + e.detail.offsetY
-				}) as ITimelineDraggedElementPosition
-		);
+		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		drag = {
+			pointerId: event.pointerId,
+			x: event.clientX + get(horizontalScroll),
+			y: event.clientY + get(verticalScroll),
+			top: getTimelineTracksBoundingRect().top + get(verticalScroll),
+			rows: get(timelineTracks).length
+		};
+		isTimelineElementBeingDragged.set(true);
+		selectedElement.set({ elementType: element.type, elementId: element.elementId });
 	}
 
-	// handles the end of dragging/dropping the element
-	function onDragEnd(e: CustomEvent<DragEventData>) {
-		if ($isTimelineElementBeingResized || $isThumbBeingDragged) {
+	function updateDrag(event: PointerEvent) {
+		if (!drag || drag.pointerId !== event.pointerId) return;
+		const x = event.clientX + get(horizontalScroll) - drag.x;
+		const y = event.clientY + get(verticalScroll) - drag.y;
+		if (!drag.target && Math.max(Math.abs(x), Math.abs(y)) < CONSTS.timelineElementThreshold) {
 			return;
 		}
 
-		// reset all variables to intial values
-		dragging = false;
-		// reset the drag transform even when snapping returns the original start time
-		position = { x: start, y: 0 };
-		isTimelineElementBeingDragged.set(false);
-		mouseStartPosition = undefined;
-		elStartPosition = undefined;
-		draggedOverThreshold.set(false);
-
-		const curEl = e.detail.currentNode;
-		const elDomRect = curEl.getBoundingClientRect();
-
-		// create data object that will be used in the event
-		const data: ITimelineDraggedElementData = {
-			height: elDomRect.height,
-			width: elDomRect.width,
-			elementId: element.elementId,
-			data: element,
-			eventDetail: e.detail,
-			prevTrackIndex: rowIndex,
-			prevElementIndex: elementIndex
-		};
-
-		// create and dispatch custom event with drag data in event detail
-		const event = new CustomEvent(CONSTS.customEventNameDropTimelineElement, { detail: data });
-		window.dispatchEvent(event);
+		dx = x;
+		dy = y;
+		drag.target = getTimelineDropTarget(
+			start + dx,
+			drag.y + dy - drag.top,
+			elementWidth,
+			drag.rows
+		);
+		draggedElementHover.set(drag.target);
 	}
-	// #endregion drag stuff
+
+	function cancelDrag() {
+		if (!drag) return;
+		drag = undefined;
+		dx = 0;
+		dy = 0;
+		draggedElementHover.set(null);
+		isTimelineElementBeingDragged.set(false);
+	}
+
+	function commitDrag(event: PointerEvent) {
+		if (!drag || drag.pointerId !== event.pointerId) return;
+
+		// the release can arrive before another pointermove
+		updateDrag(event);
+		const target = drag.target;
+		cancelDrag();
+		if (target) dropTimelineElement(element, rowIndex, target);
+	}
 
 	function beginTrim(event: PointerEvent, side: TimelineElementResizeSide) {
 		if (
 			!onlyPrimaryButtonClicked(event) ||
 			$isTimelineElementBeingDragged ||
-			$isThumbBeingDragged ||
-			$isTimelineElementBeingResized
+			get(isThumbBeingDragged) ||
+			get(isTimelineElementBeingResized)
 		) {
 			return;
 		}
@@ -339,27 +222,17 @@
 	class:text-clip={element.type === TEXT_ELEMENT_TYPE}
 	class:is-linked-hover={element.type === TEXT_ELEMENT_TYPE &&
 		$hoveredTextClipId === element.elementId}
-	style="
-		height: {CONSTS.timelineRowElementHeight}px;
-		width: {elementWidth}px;
-		z-index: {dragging ? '50' : 'auto'};
-
-	"
+	style:height="{CONSTS.timelineRowElementHeight}px"
+	style:width="{elementWidth}px"
+	style:transform="translate3d({start + dx}px, {dy}px, 0)"
+	style:z-index={drag ? '50' : 'auto'}
 	data-element-el-index={elementIndex}
 	data-element-row-index={rowIndex}
 	data-element-offset={element.playbackStartTime}
 	data-element-id={element.elementId}
 	title={element.type === TEXT_ELEMENT_TYPE ? textLabel : undefined}
-	use:draggable={{
-		position,
-		handle: '.timeline-row-element-drag-area' // the element area that is used for dragging the element
-	}}
-	on:mousedown={getMousePosition}
 	on:mouseenter={() => (isHovering = true)}
 	on:mouseleave={() => (isHovering = false)}
-	on:neodrag:start={onDragStart}
-	on:neodrag={onDrag}
-	on:neodrag:end={onDragEnd}
 	role="none"
 >
 	<div
@@ -367,9 +240,15 @@
 		style="opacity: {isSelected ? '1' : '0'};"
 	></div>
 
-	<!-- only clicking and dragging on this element will allow the parent to drag, anywhere else on the parent won’t work -->
-	<!-- width of the "drag-area" will be the full element - the handle sizes -->
-	<div class="timeline-row-element-drag-area w-[calc(100%-16px)] h-full absolute left-2"></div>
+	<div
+		class="timeline-row-element-drag-area w-[calc(100%-16px)] h-full absolute left-2 touch-none"
+		on:pointerdown|stopPropagation|preventDefault={beginDrag}
+		on:pointermove={updateDrag}
+		on:pointerup={commitDrag}
+		on:pointercancel={cancelDrag}
+		on:lostpointercapture={cancelDrag}
+		role="none"
+	></div>
 
 	<div class="image-container h-full w-full relative pointer-events-none">
 		{#if element.type === TEXT_ELEMENT_TYPE}

@@ -1,4 +1,3 @@
-import type { DragEventData } from '@neodrag/svelte';
 import type { MediaType } from './Media';
 import type { PreviewAspectRatio } from './Player';
 
@@ -96,32 +95,11 @@ export interface ITimelineTrack {
 	elements: ITimelineElement[]; // array to hold each element on the current track
 }
 
-export interface ITimelineDraggedElementPosition {
-	left: number; // amount of pixels from the left inside the parent container
-	top: number; // amount of pixels from the top inside the parent container
-	clickedX: number; // where in the element the mouse clicked
-	clickedY: number; // where in the element the mouse clicked
-	startX: number; // starting x position when starting to drag
-	startY: number; // starting y position when starting to drag
-	// absoluteLeft: number;  // amount of pixels from the left inside the viewport
-	// absoluteTop: number;  // amount of pixels from the top inside the viewport
-}
-
-export interface ITimelineDraggedElementData {
-	width: number; // width of the dragged timeline element
-	height: number; // height of the dragged timeline element
-	elementId: string; // timline element id
-	data: ITimelineElement; // all the information about the dragged element
-	eventDetail: DragEventData; // all the information from the drag event detail
-	prevTrackIndex: number; // the previous track index of the dragged element
-	prevElementIndex: number; // the element index inside the previous track of the dragged element
-}
-
 export interface ITimelineDraggedElementHover {
-	dropArea: TimelineDropArea; // over what kind of element it is currently hovered over
-	index: number; // index of the element the element is hovered over
-	leftOffset?: number; // left offset of dragged element (only used when hovered over track row)
-	width?: number; // width of the dragged element (only used when hovered over track row)
+	dropArea: TimelineDropArea.TRACK | TimelineDropArea.DIVIDER;
+	index: number;
+	x: number;
+	width: number;
 }
 
 export interface ITimelineElementBounds {

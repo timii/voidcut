@@ -291,6 +291,30 @@ export function scaleTextOverlayLayout(
 	};
 }
 
+// keep only the current caption's measurements while its box changes size
+export class TextWidthCache {
+	private font = '';
+	private caption = '';
+	private widths = new Map<string, number>();
+
+	clear() {
+		this.widths.clear();
+	}
+
+	measure(context: Pick<TextCanvasContext, 'font' | 'measureText'>, caption: string, text: string) {
+		if (this.font !== context.font || this.caption !== caption) {
+			this.clear();
+			this.font = context.font;
+			this.caption = caption;
+		}
+		const cached = this.widths.get(text);
+		if (cached !== undefined) return cached;
+		const width = context.measureText(text).width;
+		if (this.widths.size < 512) this.widths.set(text, width);
+		return width;
+	}
+}
+
 export function renderTextOverlay(
 	context: TextCanvasContext,
 	settings: ITextTimelineElementSettings,
@@ -298,7 +322,8 @@ export function renderTextOverlay(
 	outputWidth: number,
 	outputHeight: number,
 	dpr = 1,
-	viewportOrigin?: TextOverlayViewportOrigin
+	viewportOrigin?: TextOverlayViewportOrigin,
+	cache?: TextWidthCache
 ): TextOverlayLayout {
 	context.clearRect(0, 0, outputWidth * dpr, outputHeight * dpr);
 	context.save();
@@ -306,7 +331,7 @@ export function renderTextOverlay(
 	context.textBaseline = 'top';
 	context.font = getTextFont(settings.fontSize, settings.fontWeight, settings.italic);
 	const canonical = layoutTextOverlay(settings, aspectRatio, (text) => {
-		return context.measureText(text).width;
+		return cache ? cache.measure(context, settings.text, text) : context.measureText(text).width;
 	});
 	const scaledLayout = scaleTextOverlayLayout(
 		canonical,

@@ -4,8 +4,6 @@ import { PreviewAspectRatio } from '$lib/interfaces/Player';
 import type {
 	ITimelineDraggedElementHover,
 	ISelectedElement,
-	ITimelineDraggedElementData,
-	ITimelineDraggedElementPosition,
 	ITimelineTrack
 } from '$lib/interfaces/Timeline';
 import { CONSTS } from '$lib/utils/consts';
@@ -47,25 +45,19 @@ export const currentTimelineScale = writable(CONSTS.timelineStartingScale); // d
 export const minTimelineScale = writable(1.25); // min timeline scale (1.5px = 1s)
 export const maxTimelineScale = writable(320); // max timeline scale (320px = 1s)
 export const possibleScaleValues = writable<number[]>([]); // list of possible scale values
-export const scaleFitToScreen = writable(false); // keep track if scale has been fit to the screen width
 export const currentPlaybackTime = writable(0); // current playback time in ms
-export const currentThumbPosition = writable(0); // current thumb position in px
 export const horizontalScroll = writable(0); // amount of px that the timeline is scrolled horizontally
 export const verticalScroll = writable(0); // amount of px that the timeline is scrolled vertically
 export const thumbOffset = writable(0);
 export const maxPlaybackTime = writable(0); // max timeline time in ms
-export const startAmountOfTicks = writable(0); // amount of timeline ruler ticks at the start
 export const playbackIntervalId = writable(0); // store to hold the playback interval id
 export const timelineTracks = writable<ITimelineTrack[]>([]); // array that holds all information about the elements on the timeline
 export const isThumbBeingDragged = writable(false);
 export const isTimelineElementBeingDragged = writable(false); // keep track if a timeline element is being dragged
 export const isTimelineElementBeingResized = writable(false); // keep track if a timeline element is being resized
-export const draggedElementPosition = writable<ITimelineDraggedElementPosition | null>(null); // keeps track of the dragged element position
 export const draggedElementHover = writable<ITimelineDraggedElementHover | null>(null); // keeps track of what element the dragged element is hovered over
-export const draggedOverThreshold = writable<boolean>(false); // keeps track if the element has been dragged more than the threshold
 export const draggedOverFirstDivider = writable<boolean>(false); // keeps track if the dragged element is under the last element
 export const draggedUnderLastDivider = writable<boolean>(false); // keeps track if the dragged element is under the last element
-export const draggedElementData = writable<ITimelineDraggedElementData | null>(null); // holds the dragged element information that will only be set once at the beginngin
 export const selectedElement = writable<ISelectedElement>({ elementId: '' }); // keep track which element is currently selected in the timeline
 
 // Workbench

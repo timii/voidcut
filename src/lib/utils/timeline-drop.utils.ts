@@ -1,4 +1,29 @@
-import type { ITimelineElement, ITimelineElementBounds } from '$lib/interfaces/Timeline';
+import {
+	TimelineDropArea,
+	type ITimelineDraggedElementHover,
+	type ITimelineElement,
+	type ITimelineElementBounds
+} from '$lib/interfaces/Timeline';
+import { CONSTS } from './consts';
+
+export const rowStride = CONSTS.timelineDividerElementHeight + CONSTS.timelineRowElementHeight;
+
+// fixed-height rows start with a divider, with one extra divider at the bottom
+export function getTimelineDropTarget(
+	x: number,
+	y: number,
+	width: number,
+	rowCount: number
+): ITimelineDraggedElementHover {
+	const index = Math.min(rowCount, Math.floor(Math.max(0, y) / rowStride));
+	const divider = index === rowCount || y - index * rowStride < CONSTS.timelineDividerElementHeight;
+	return {
+		index,
+		dropArea: divider ? TimelineDropArea.DIVIDER : TimelineDropArea.TRACK,
+		x: x < CONSTS.timelineRowOffset ? 0 : x,
+		width
+	};
+}
 
 function getElementEnd(element: ITimelineElement): number {
 	return element.playbackStartTime + element.duration;
@@ -55,7 +80,6 @@ export function resolveTimelineElementDrop(
 	// exclude the dragged element before resolving collisions
 	const existingElements = trackElements
 		.filter((element) => element.elementId !== draggedElement.elementId)
-		.map((element) => ({ ...element }))
 		.sort(compareByStartTime);
 	const resolvedDraggedElement = {
 		...draggedElement,

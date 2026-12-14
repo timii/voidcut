@@ -1,7 +1,6 @@
 <script lang="ts">
 	import {
 		allBoundingRectValuesZero,
-		convertMsToPx,
 		isDraggedElementAFile,
 		onlyPrimaryButtonClicked,
 		resetAllBeingDragged,
@@ -12,10 +11,6 @@
 	import TimelineRuler from './TimelineRuler.svelte';
 	import TimelineThumb from './TimelineThumb.svelte';
 	import {
-		currentPlaybackTime,
-		currentThumbPosition,
-		currentTimelineScale,
-		draggedElementPosition,
 		draggedOverFirstDivider,
 		draggedUnderLastDivider,
 		horizontalScroll,
@@ -25,22 +20,16 @@
 		maxTimelineScale,
 		minTimelineScale,
 		possibleScaleValues,
-		startAmountOfTicks,
 		timelineTracks,
 		verticalScroll
 	} from '../../../stores/store';
 	import { TimelineDropArea, type ITimelineTrack } from '$lib/interfaces/Timeline';
 	import TimelineControls from './TimelineControls.svelte';
-	import { CONSTS } from '$lib/utils/consts';
+	import TimelineDropIndicator from './TimelineDropIndicator.svelte';
 	import TimelineRowDivider from './TimelineRowDivider.svelte';
 	import TimelineEmpty from './TimelineEmpty.svelte';
-	import { dropTimelineElementHandler } from '$lib/utils/drop-timeline-element-handler.utils';
-	import { hoverTimelineElementHandler } from '$lib/utils/hover-timeline-element-handler.utils';
 	import { moveTimelineThumb, mediaDropOnTimeline } from '$lib/utils/timeline.utils';
 
-	let scrollContainerEl: HTMLDivElement;
-	let amountOfTicks = 0;
-	let amountOfTicksRounded = 0;
 	let firstDivider: Element | null = null;
 	let lastDivider: Element | null = null;
 
@@ -71,59 +60,20 @@
 		}
 		possibleScaleValues.set(values);
 
-		// get current width of timeline to calculate max playback time at the start
-		amountOfTicks = scrollContainerEl.scrollWidth / $currentTimelineScale;
-		amountOfTicksRounded = Math.ceil(amountOfTicks);
-
-		// set amount of ticks at the start
-		startAmountOfTicks.set(amountOfTicksRounded);
-
-		// listen to event when a timeline element is dropped
-		window.addEventListener(
-			CONSTS.customEventNameDropTimelineElement,
-			(e) => dropTimelineElementHandler(e as CustomEvent),
-			options
-		);
-
 		return () => listeners.abort();
 	});
 
-	// handle where the dragged element is hovered over
-	$: hoverTimelineElementHandler($draggedElementPosition, scrollContainerEl);
-
-	// get the max playback time everytime the timelineTracks store changes
-	$: getMaxPlaybackTime($timelineTracks);
-
+	$: maxPlaybackTime.set(getMaxPlaybackTime($timelineTracks));
 	$: resetStoreValues($isTimelineElementBeingDragged);
 
 	function getMaxPlaybackTime(tracks: ITimelineTrack[]) {
-		// go through each row and element and check what the last playback time is
-		if (tracks.length > 0) {
-			let maxTime = 0;
-			tracks.forEach((track) => {
-				track.elements.forEach((element) => {
-					// add element offset and duration to get the time the element ends
-					const endTime = element.playbackStartTime + element.duration;
-					if (endTime > maxTime) {
-						maxTime = endTime;
-					}
-				});
-			});
-			maxPlaybackTime.set(maxTime);
-
-			// update timeline ruler ticks amount to scale it with the increased timeline width
-			// but only if the new amount of ticks is equal or more to the start amount
-			const maxTimeAsTicks = Math.ceil(maxTime / CONSTS.secondsMultiplier);
-			if (maxTimeAsTicks >= $startAmountOfTicks) {
-				amountOfTicksRounded = maxTimeAsTicks;
-			} else {
-				// if the max time is smaller than the starting amount of ticks set it back to the starting value to avoid timeline ruler being short than screen
-				amountOfTicksRounded = $startAmountOfTicks;
+		let end = 0;
+		for (const track of tracks) {
+			for (const element of track.elements) {
+				end = Math.max(end, element.playbackStartTime + element.duration);
 			}
-		} else {
-			// if the array is empty -> reset maxPlaybackTime
-			maxPlaybackTime.set(0);
 		}
+		return end;
 	}
 
 	// reset store values if isTimelineElementBeingDragged changed to false
@@ -217,13 +167,8 @@
 		}
 
 		const target = e.currentTarget as HTMLElement;
-		const horizontalScrollValue = target.scrollLeft;
-		const verticalScrollValue = target.scrollTop;
-		$horizontalScroll = horizontalScrollValue;
-		$verticalScroll = verticalScrollValue;
-
-		// subtract the horizontal scroll of current playback when scrolling to keep the thumb at the same time
-		currentThumbPosition.set(convertMsToPx($currentPlaybackTime) - horizontalScrollValue);
+		$horizontalScroll = target.scrollLeft;
+		$verticalScroll = target.scrollTop;
 	}
 
 	// handle the pointermove event while over the timeline
@@ -262,7 +207,6 @@
 		on:pointermove={handleTimelinePointerMove}
 		on:mousedown={handleMouseDown}
 		on:scroll={onTimelineScroll}
-		bind:this={scrollContainerEl}
 		role="none"
 	>
 		{#if $timelineTracks.length === 0}
@@ -272,13 +216,14 @@
 			<!-- Timeline Content -->
 			<div class="relative min-w-full w-max timeline-content">
 				<!-- Timeline Ruler -->
-				<TimelineRuler amountOfTicks={amountOfTicksRounded}></TimelineRuler>
+				<TimelineRuler />
 
 				<!-- Timeline Thumb-->
 				<TimelineThumb></TimelineThumb>
 
 				<!-- Timeline Tracks -->
 				<div class="relative flex flex-col pl-5 pb-6 timeline-tracks">
+					<TimelineDropIndicator />
 					{#each $timelineTracks as track, i (track.trackId)}
 						<!-- the dropzone is highlighted automatically if something is hovered over it -->
 						{#if i === 0}

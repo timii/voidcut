@@ -6,7 +6,8 @@ import type {
 	ITimelineElementBounds
 } from '$lib/interfaces/Timeline';
 import { MediaType } from '$lib/interfaces/Media';
-import { resolveTimelineElementDrop } from '../timeline-drop.utils';
+import { TimelineDropArea } from '$lib/interfaces/Timeline';
+import { getTimelineDropTarget, resolveTimelineElementDrop } from '../timeline-drop.utils';
 
 const defaultSettings: IImageTimelineElementSettings = {
 	flipHorizontal: false,
@@ -220,5 +221,22 @@ describe('resolveTimelineElementDrop', () => {
 			playbackStartTime: 4500
 		});
 		expectNoOverlaps(result);
+	});
+});
+
+describe('timeline drop indicator', () => {
+	it.each([
+		[-1, 0, TimelineDropArea.DIVIDER],
+		[0, 0, TimelineDropArea.DIVIDER],
+		[11.9, 0, TimelineDropArea.DIVIDER],
+		[12, 0, TimelineDropArea.TRACK],
+		[61.9, 0, TimelineDropArea.TRACK],
+		[62, 1, TimelineDropArea.DIVIDER],
+		[74, 1, TimelineDropArea.TRACK],
+		[124, 2, TimelineDropArea.DIVIDER],
+		[500, 2, TimelineDropArea.DIVIDER]
+	] as const)('uses the correct drop area at y=%d', (y, index, dropArea) => {
+		expect(getTimelineDropTarget(19, y, 120, 2)).toEqual({ index, dropArea, x: 0, width: 120 });
+		expect(getTimelineDropTarget(20, y, 120, 2).x).toBe(20);
 	});
 });

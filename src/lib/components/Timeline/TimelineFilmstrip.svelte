@@ -34,7 +34,11 @@
 </script>
 
 <div class="timeline-filmstrip absolute left-0 top-0 h-full w-full overflow-hidden rounded">
-	<div class="flex h-full" style:transform={`translateX(${first * tileWidth - leftTrim}px)`}>
+	<!-- keep the tile row at its intrinsic width while the outer clip trims either edge -->
+	<div
+		class="flex h-full w-max"
+		style:transform={`translate3d(${first * tileWidth - leftTrim}px, 0, 0)`}
+	>
 		{#each tiles as tile (tile.index)}
 			<img
 				src={tile.frame}

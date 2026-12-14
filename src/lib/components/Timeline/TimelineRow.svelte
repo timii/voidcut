@@ -1,14 +1,6 @@
 <script lang="ts">
-	import {
-		type ITimelineDraggedElementHover,
-		TimelineDropArea,
-		type ITimelineTrack
-	} from '$lib/interfaces/Timeline';
-	import {
-		currentTimelineScale,
-		draggedElementHover,
-		isTimelineElementBeingDragged
-	} from '../../../stores/store';
+	import { TimelineDropArea, type ITimelineTrack } from '$lib/interfaces/Timeline';
+	import { currentTimelineScale } from '../../../stores/store';
 	import TimelineRowElement from './TimelineRowElement.svelte';
 	import { CONSTS } from '$lib/utils/consts';
 	import { convertMsToPx, isDraggedElementAFile, resetOverUnderDividers } from '$lib/utils/utils';
@@ -18,34 +10,9 @@
 	export let track: ITimelineTrack;
 	export let index: number;
 
-	// check if the dragged element is hovered over current row
-	$: isTimelineElementHovered($draggedElementHover);
-
-	let rowRef: HTMLElement;
-
 	let dropZonePositionLeft = 0;
-	let elementHoveredOverRow = false;
-	let elementWidth = 0;
 	let hoverElement = false;
 	let dropZoneWidth = 0;
-
-	// check if a timeline element is hovered over current row
-	function isTimelineElementHovered(hover: ITimelineDraggedElementHover | null) {
-		// only show drop zone if hover is over current row and has the same index
-		if (hover && hover.dropArea === TimelineDropArea.TRACK && hover.index === index) {
-			elementHoveredOverRow = true;
-			dropZonePositionLeft = hover.leftOffset ?? 0;
-
-			const draggelElWidth = hover.width ?? 0;
-			// if the current element width is different to the dragged element width, update it
-			if (elementWidth !== draggelElWidth) {
-				// set drop zone width to be the same as the dragged element width
-				elementWidth = draggelElWidth;
-			}
-		} else {
-			elementHoveredOverRow = false;
-		}
-	}
 
 	// check if a media element is hovered over current row
 	function onHoverElement(e: DragEvent) {
@@ -109,7 +76,6 @@
 	on:dragleave={onDropElement}
 	on:dragenter={onHoverElement}
 	on:dragover={onHoverElement}
-	bind:this={rowRef}
 	role="none"
 >
 	<!-- element that is shown when a media pool element is being dragged -->
@@ -123,18 +89,6 @@
 		"
 	></div>
 
-	<!-- element that is shown when a timeline element is being dragged -->
-	<div
-		class="clone-drop-zone h-[50px] mr-5 rounded outline-dashed outline-hover-outline z-10 absolute bg-hover-stipes"
-		style="
-			height: {CONSTS.timelineRowElementHeight}px; 
-			width: {elementWidth}px; 
-			display: {elementHoveredOverRow && $isTimelineElementBeingDragged ? 'unset' : 'none'};
-			left: 0;
-			transform: translateX({dropZonePositionLeft}px);
-		"
-	></div>
-	<!-- use the elementId of each element as the unqiue key to use when the data changes -->
 	{#each track.elements as element, elementIndex (element.elementId)}
 		<TimelineRowElement {element} {elementIndex} rowIndex={index}></TimelineRowElement>
 	{/each}

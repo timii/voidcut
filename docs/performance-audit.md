@@ -1,6 +1,77 @@
 # Editor performance audit
 
-## Implementation and verification
+## Phase 2 · Timeline and playback
+
+### Results against Phase 1
+
+The baseline was `b40547f`. We ran three fresh Chromium pages per case at 1440 × 900 on the same development checkout before and after the changes. The new benchmark restores text clips from IndexedDB with one clip per row. Values below are medians. Main-thread task time includes browser work during the gesture. It does not measure input-to-screen latency.
+
+| Workload                                                     |         Phase 1 |         Phase 2 |
+| ------------------------------------------------------------ | --------------: | --------------: |
+| Zoom an hour from 40 to 80 px/s                              |           71 ms |           19 ms |
+| Scrub 60 moves at 30 minutes                                 |          156 ms |          103 ms |
+| Ruler blocks mounted at that point                           |           3,601 |              28 |
+| Move across rows, 10 clips                                   |           84 ms |          104 ms |
+| Move across rows, 50 clips                                   |           86 ms |          102 ms |
+| Move across rows, 100 clips                                  |           96 ms |          109 ms |
+| Playhead transform changes in 1.2 s                          | 24 of 73 frames | 73 of 73 frames |
+| Canvas width measurements over 60 resize moves, warm caption |             496 |               0 |
+
+Cross-row timings varied. At ten clips, the ranges were 81–113 ms and 101–110 ms, so the results do not establish a general dragging speedup. Pointer-up was measured separately in Phase 2 and took 4, 5 and 6 ms at 10, 50 and 100 clips. Playhead samples describe UI motion. Video decoding and media synchronization run separately. Different captions or new line breaks can require fresh width measurements.
+
+### Alternating revisions to control timing variation
+
+The separate runs above showed slower cross-row moves, so we replayed the same gestures while alternating revisions. A temporary Playwright comparison loaded either the archived Phase 1 sources or the working editor from the same development server, verified the active drag implementation and repeated the order 1, 2, 2, 1 three times. All 36 cross-row tests passed. These medians come from six runs per revision, with screenshot capture off.
+
+| Caption tracks | Move, Phase 1 → 2 | Release, Phase 1 → 2 |
+| -------------- | ----------------: | -------------------: |
+| 10             |  105.5 → 103.5 ms |           8.5 → 4 ms |
+| 50             |       105 → 95 ms |             9 → 5 ms |
+| 100            |     113.5 → 94 ms |          13.5 → 6 ms |
+
+The two comparisons disagree on movement time. Treat the movement result as inconclusive, particularly on small projects. Release was consistently cheaper in the alternating comparison.
+
+We also replayed the ten-clip video and audio gestures in `preview-drag.spec.ts` at 4× CPU slowdown in the same order. Each cell below shows the median and range of six runs per revision. All 12 tests passed their geometry and undo checks.
+
+| Gesture over 60 moves | Phase 1 task time | Phase 2 task time | DOM changes, Phase 1 → 2 |
+| --------------------- | ----------------: | ----------------: | -----------------------: |
+| Move video            |  388 ms (325–654) |  308 ms (278–320) |                242 → 117 |
+| Trim video start      |  489 ms (419–672) |  524 ms (389–593) |                360 → 180 |
+| Trim video end        |  493 ms (387–659) |  425 ms (407–646) |                  60 → 60 |
+| Trim audio end        |  481 ms (381–656) |  457 ms (388–635) |                  60 → 60 |
+
+Moving video improved most reliably. Trimming still triggered 60 layouts per gesture. Trimming the video start took 7% more median task time despite fewer DOM mutations. The ranges overlap and neither revision showed a sampled frame gap over 25 ms in these runs. Profile layout and paint at the left edge next, especially at high zoom. The mixed-media timeline captures during move and each video trim differed by 327–337 pixels out of 776,000, with a maximum channel difference of 10/255. Handles and thumbnail alignment were intact.
+
+The final run passed all 256 unit tests, 32 browser tests with profiling enabled, the Svelte type check and ESLint on changed files. The expanded benchmark passed another 15 cases in the three-run comparison. The caption and resize screenshots matched Phase 1 exactly. The drop screenshot differed by nine pixels on the inspector edge, away from the clip and marker. Scroll and scrub each differed by one pixel at the viewport edge. Fit to Screen has a new reference because the old calculation produced a zero scale. We also inspected the ten-clip media preview and timeline. These checks cover development Chromium. Production builds, exports and the user's original project on their hardware remain unverified.
+
+### What changed
+
+- `TimelineRowElement.svelte` captures the pointer for moves as it already does for trimming. `TimelineFilmstrip.svelte` keeps the thumbnail strip at its intrinsic width as the clip edges move. The moving clip and the new `TimelineDropIndicator.svelte` handle feedback until release. `TimelineRow.svelte` and `TimelineRowDivider.svelte` still accept media from the library. They no longer watch every clip move or measure every divider on mount.
+- `timeline-drop.utils.ts` finds the target directly from the fixed divider and track heights. The same coordinates drive the marker and drop, including snapping at the start. `drop-timeline-element-handler.utils.ts` copies only affected rows and preserves exact clip duration through collisions. The separate `hover-timeline-element-handler.utils.ts` scan was removed. `Timeline.ts`, `consts.ts` and `store.ts` shed obsolete event types, drag state and duplicate position stores. `package.json` and `package-lock.json` remove the unused drag library.
+- `Timeline.svelte` calculates project length once per edit. `TimelineRuler.svelte` keeps the full scroll range and renders nearby ticks in buffered sections. `TimelineControls.svelte` allows fractional zoom for long projects and returns to the regular zoom steps afterwards. `persistence.utils.ts` repairs previously saved zero scales on restore.
+- `playback.utils.ts` uses elapsed time so a delayed timer can catch up and stop on the exact project end. `TimelineThumb.svelte` updates its transform on animation frames while media and editor updates stay on the 50 ms timer. `PreviewControls.svelte` derives button state without queued timers. `timeline.utils.ts` removes duplicate thumb writes and exposes the split check to reactive controls.
+- `TextOverlay.svelte` owns a bounded width cache from `text-overlay.utils.ts`. Resizing can rewrap words without repeatedly measuring them. A new caption, changed font or font readiness refreshes the cache. Export still uses uncached measurements.
+- `timeline-drop.utils.test.ts`, `playback-clock.test.ts`, `persistence.utils.test.ts` and `text-overlay.utils.test.ts` cover drop boundaries, clock behavior, scale repair and cache invalidation. `editor-gestures.spec.ts` checks snapping, cancellation, row insertion, undo and playback controls. `timeline-performance.spec.ts` adds saved-project benchmarks and optional screenshot comparisons. `preview-drag.spec.ts` adds an optional mixed-media screenshot. `.gitignore` keeps local visual baselines out of commits.
+
+### Verification for each phase
+
+Use the same existing checkout server, Chromium, fonts, viewport and display scale. Verify which checkout the server serves before running the browser suite. Finish the type check before browser tests because SvelteKit sync can reload a connected page.
+
+```powershell
+npm run check
+npm test
+$env:VOIDCUT_BASE_URL = 'http://127.0.0.1:5191/voidcut/'
+$env:VOIDCUT_PERF = '1'
+$env:VOIDCUT_CAPTURE = 'node_modules/.cache/voidcut-phase2'
+$env:VOIDCUT_VISUAL = '1'
+npm run test:browser -- --workers=1
+```
+
+On a fresh machine, create the six local reference images on a known-good revision with `npm run test:browser -- timeline-performance --workers=1 --update-snapshots=missing` using the variables above. Inspect them before continuing. Compare captions, handles, drop outlines, labels, playhead and Fit to Screen on each pass. Playwright uses a zero color threshold and allows 25 differing pixels per frame. Inspect mixed-media captures separately because the video decoder and save timestamp can vary. Review diffs before replacing any reference.
+
+For comparable timings, unset `VOIDCUT_VISUAL`, use a fresh capture directory and run `npm run test:browser -- timeline-performance --workers=1 --repeat-each=3`. Run the mixed-media suite below with the same assets. Keep absolute timings diagnostic. Treat placement, undo, playback, bounded ruler elements, cached measurements and visual failures as regressions to investigate.
+
+## Phase 1 · Implementation and verification
 
 The following changes are on `perf/editor-responsiveness`. The original v1.1.0 measurements and prioritization below are retained for context.
 
@@ -37,7 +108,7 @@ At 4× slowdown, timeline mutations while moving text fell from 1,800 to 0. Layo
 
 ### Remaining checks
 
-Compare with the affected device and real project, especially at high display scale. Long projects still mount offscreen clips and ruler ticks. Repeated-source export memory remains a separate profiling task. No production build or export speed measurement was part of this comparison.
+Compare with the affected device and real project, especially at high display scale. Phase 2 addresses ruler ticks. Long projects still mount offscreen clips. Repeated-source export memory remains a separate profiling task. No production build or export speed measurement was part of this comparison.
 
 ## Original release audit
 

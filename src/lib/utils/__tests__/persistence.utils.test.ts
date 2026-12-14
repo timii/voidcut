@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMany, setMany } from 'idb-keyval';
 import { get } from 'svelte/store';
-import { availableMedia, lastSaveTime, timelineTracks } from '../../../stores/store';
+import {
+	availableMedia,
+	currentTimelineScale,
+	lastSaveTime,
+	timelineTracks
+} from '../../../stores/store';
 import { clearStorage, restoreLastState, updateState } from '../persistence/persistence.utils';
 
 vi.mock('idb-keyval', () => ({ getMany: vi.fn(), setMany: vi.fn(), clear: vi.fn() }));
@@ -40,6 +45,14 @@ describe('editor backups', () => {
 		await updateState();
 		expect(get(lastSaveTime)).toBe('saved');
 		expect(setMany).not.toHaveBeenCalled();
+	});
+
+	it('recovers projects saved with a zero scale and persists the repair', async () => {
+		vi.mocked(getMany).mockResolvedValueOnce([[], [], 0, '16/9', 'saved']);
+		await restoreLastState();
+		expect(get(currentTimelineScale)).toBe(40);
+		await updateState();
+		expect(vi.mocked(setMany).mock.calls[0][0][0]).toEqual(['timeline-scale', 40]);
 	});
 
 	it('retries failed writes without publishing an incorrect timestamp', async () => {

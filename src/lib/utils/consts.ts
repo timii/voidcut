@@ -137,20 +137,6 @@ export const CONSTS = {
 	 */
 	mediaPoolTransferKey: 'media-data',
 
-	/**
-	 * The string used for identifying the data while dragging a timeline element
-	 */
-	timelineElTransferKey: 'timeline-move-data',
-
-	// ---------------------------------------------
-	// Custom event names
-	// ---------------------------------------------
-
-	/**
-	 * The custom event name for when a timeline element is dropped
-	 */
-	customEventNameDropTimelineElement: 'drop-timeline-element',
-
 	// ---------------------------------------------
 	// Local storage keys for saving state
 	// ---------------------------------------------

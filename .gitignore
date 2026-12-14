@@ -6,6 +6,7 @@ node_modules
 /package
 /examples
 /test-results
+/tests/browser/timeline-performance.spec.ts-snapshots/
 .env
 .env.*
 !.env.example
