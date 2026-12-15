@@ -29,7 +29,7 @@ import {
 } from '$lib/interfaces/Ffmpeg';
 import { adjustingInterval } from './adjusting-interval';
 import { CONSTS } from './consts';
-import { MediaType } from '$lib/interfaces/Media';
+import { MediaType, type IMedia } from '$lib/interfaces/Media';
 import type {
 	IAudioTimelineElementSettings,
 	IImageTimelineElementSettings,
@@ -38,7 +38,7 @@ import type {
 	IVideoTimelineElementSettings
 } from '$lib/interfaces/Timeline';
 import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
-import { convertDataUrlToUIntArray, convertFileToDataUrl } from './file.utils';
+import { convertFileToDataUrl } from './file.utils';
 import { msToS } from './time.utils';
 import {
 	getCompressionCrf,
@@ -55,10 +55,9 @@ import {
 import { getMediaVisualFilters } from './media-transform.utils';
 import {
 	browserTextRasterDependencies,
-	createFfmpegInputFileName,
-	prepareTextFfmpegElementsForFormat,
-	withGeneratedTextFiles
+	prepareTextFfmpegElementsForFormat
 } from './ffmpeg-text.utils';
+import { getFfmpegInputNames, withFfmpegInputs } from './ffmpeg-input.utils';
 
 const exportFrameRate = 60;
 
@@ -152,7 +151,7 @@ export async function callFfmpeg(settings: IExportSettings) {
 		// map elements into ffmpeg flags and parameters
 		const flags = createFfmpegFlags(mediaData, settings, outputPath);
 
-		const outputData = await withGeneratedTextFiles(
+		const outputData = await withFfmpegInputs(
 			mediaData,
 			{
 				writeFile: (name, data) => worker.writeFile(name, data),
@@ -160,8 +159,6 @@ export async function callFfmpeg(settings: IExportSettings) {
 				logCleanupError: debugLog
 			},
 			async () => {
-				// source files keep their existing lifecycle in the virtual filesystem
-				await writeFilesToFfmpeg(worker, mediaData);
 				const execReturn = await worker.exec(flags);
 				if (execReturn !== 0) {
 					return undefined;
@@ -201,6 +198,7 @@ export async function callFfmpeg(settings: IExportSettings) {
 		if (worker === ffmpeg) {
 			// a failed encode can leave a partial file or no file at all
 			await worker.deleteFile(outputPath).catch(() => false);
+			await worker.deleteFile('blank.mp4').catch(() => false);
 		}
 	}
 }
@@ -225,6 +223,7 @@ async function mapTimelineElements(settings: IExportSettings): Promise<IFfmpegEl
 		frameHeight,
 		{ ...browserTextRasterDependencies, logFontLoadError: debugLog }
 	);
+	const sources = new Map(get(availableMedia).map((item) => [item.mediaId, item]));
 	let textIndex = 0;
 
 	return timelineElements.map((timelineElement) => {
@@ -232,14 +231,14 @@ async function mapTimelineElements(settings: IExportSettings): Promise<IFfmpegEl
 			return preparedText[textIndex++];
 		}
 
-		return mapMediaTimelineElement(timelineElement);
+		return mapMediaTimelineElement(timelineElement, sources.get(timelineElement.mediaId));
 	});
 }
 
-function mapMediaTimelineElement(timelineElement: IMediaTimelineElement): IFfmpegMediaElement {
-	const mediaElement = get(availableMedia).find(
-		(media) => media.mediaId === timelineElement.mediaId
-	);
+function mapMediaTimelineElement(
+	timelineElement: IMediaTimelineElement,
+	mediaElement: IMedia | undefined
+): IFfmpegMediaElement {
 	if (!mediaElement) {
 		throw new Error(`Could not find source media ${timelineElement.mediaId}`);
 	}
@@ -248,7 +247,8 @@ function mapMediaTimelineElement(timelineElement: IMediaTimelineElement): IFfmpe
 	const fileExtension = splitFilename.length > 1 ? splitFilename.pop() ?? '' : '';
 	return {
 		kind: 'media',
-		mediaData: convertDataUrlToUIntArray(mediaElement.src),
+		mediaData: mediaElement.src,
+		mediaId: mediaElement.mediaId,
 		duration: timelineElement.duration,
 		offset: timelineElement.playbackStartTime,
 		mediaType: timelineElement.type,
@@ -307,11 +307,8 @@ export function createFfmpegFlags(
 	flags.push('-i', 'blank.mp4');
 
 	// add each media element as an input for ffmpeg
-	for (let i = 1; i <= mediaData.length; i++) {
-		const fileName = createFileName(i, mediaData[i - 1]);
-
-		// push the -i flag with the input name
-		flags.push('-i', fileName);
+	for (const name of getFfmpegInputNames(mediaData)) {
+		flags.push('-i', name);
 	}
 
 	flags.push('-filter_complex');
@@ -707,25 +704,6 @@ function mixAudioStreams(outputMap: OutputMap): string {
 	return audioString;
 }
 
-// #region write files
-// write given video data into ffmpeg.wasm filesystem
-async function writeFilesToFfmpeg(worker: FFmpeg, mediaData: IFfmpegElement[]) {
-	for (const [i, el] of mediaData.entries()) {
-		if (el.kind === 'text') {
-			continue;
-		}
-		const fileName = createFileName(i + 1, el);
-
-		await worker.writeFile(fileName, el.mediaData);
-	}
-}
-
-// #region create file name
-// create a ffmpeg input file name string using the given index, media name and file extension
-function createFileName(index: number, mediaElement: IFfmpegElement) {
-	return createFfmpegInputFileName(index, mediaElement);
-}
-
 // #region download output
 // convert output data into blob and download it
 export function downloadOutput() {
@@ -739,6 +717,7 @@ export function downloadOutput() {
 
 	setTimeout(() => {
 		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 	}, 1000);
 }
 
@@ -801,36 +780,43 @@ export async function generateAudioWaveform(file: File, size?: string) {
 	// calculate the output image size
 	const imageSize = size && size !== '' ? size : getMediaPoolImageSize();
 
-	const inputName = 'audioInput.wav';
-	const outputName = 'audioOutput.png';
-	// write audio in ffmpeg.wasm filesystem
-	await ffmpeg.writeFile(inputName, audioUIntArray);
+	const worker = ffmpeg;
+	const id = crypto.randomUUID();
+	const inputName = `audio-${id}.wav`;
+	const outputName = `waveform-${id}.png`;
+	try {
+		// write audio in ffmpeg.wasm filesystem
+		await worker.writeFile(inputName, audioUIntArray);
 
-	const flags = [
-		'-i',
-		inputName,
-		'-filter_complex',
-		`aformat=channel_layouts=mono,compand=gain=7:soft-knee=1,showwavespic=s=${imageSize}:colors=#ff981a`,
-		'-frames:v',
-		'1',
-		outputName
-	];
-	// execute ffmpeg with the created flags
-	const execReturn = await ffmpeg.exec(flags);
+		const flags = [
+			'-i',
+			inputName,
+			'-filter_complex',
+			`aformat=channel_layouts=mono,compand=gain=7:soft-knee=1,showwavespic=s=${imageSize}:colors=#ff981a`,
+			'-frames:v',
+			'1',
+			outputName
+		];
+		// execute ffmpeg with the created flags
+		const execReturn = await worker.exec(flags);
 
-	// handle error cases when executing ffmpeg and stop execution
-	if (execReturn !== 0) {
-		return undefined;
+		// handle error cases when executing ffmpeg and stop execution
+		if (execReturn !== 0) {
+			return undefined;
+		}
+
+		// read output file from ffmpeg.wasm
+		const outputData = (await worker.readFile(outputName)) as Uint8Array;
+
+		// turn outpout UIntArray into dataUrl
+		const blob = new Blob([outputData.buffer as ArrayBuffer], { type: 'image/png' });
+		const dataUrl = await convertFileToDataUrl(blob as File);
+
+		return dataUrl;
+	} finally {
+		await worker.deleteFile(inputName).catch(() => false);
+		await worker.deleteFile(outputName).catch(() => false);
 	}
-
-	// read output file from ffmpeg.wasm
-	const outputData = (await ffmpeg.readFile(outputName)) as Uint8Array;
-
-	// turn outpout UIntArray into dataUrl
-	const blob = new Blob([outputData.buffer as ArrayBuffer], { type: 'image/png' });
-	const dataUrl = await convertFileToDataUrl(blob as File);
-
-	return dataUrl;
 }
 
 // gets the default image size for the waveform

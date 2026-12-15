@@ -1,8 +1,6 @@
 import type { IMediaTimelineElement } from './Timeline';
 
-export type IPlayerElement = IMediaTimelineElement & {
-	src?: string;
-};
+export type IPlayerElement = IMediaTimelineElement;
 
 export interface IPlayerElementAudio {
 	gainNode: GainNode;
@@ -10,7 +8,7 @@ export interface IPlayerElementAudio {
 }
 
 export interface IPlayerElementsMap {
-	[x: string]: { audio?: IPlayerElementAudio; el: HTMLElement; properties: IPlayerElement };
+	[x: string]: { audio?: IPlayerElementAudio; el: HTMLMediaElement; properties: IPlayerElement };
 }
 
 export enum PreviewAspectRatio {

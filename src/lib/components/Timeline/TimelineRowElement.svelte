@@ -55,9 +55,22 @@
 		| undefined;
 	let draft: ITimelineElement | undefined;
 
-	// only the active clip follows the pointer until the gesture commits
-	$: visible = draft ?? element;
+	// while shortening media, clip the existing strip to avoid resizing its contents
+	$: crop =
+		draft &&
+		draft.duration < element.duration &&
+		(element.type === MediaType.Video || element.type === MediaType.Audio)
+			? draft
+			: undefined;
+	$: visible = crop ? element : draft ?? element;
 	$: pixelsPerMs = $currentTimelineScale / CONSTS.secondsMultiplier;
+	$: cropLeft = crop ? (crop.playbackStartTime - element.playbackStartTime) * pixelsPerMs : 0;
+	$: cropRight = crop && !cropLeft ? (element.duration - crop.duration) * pixelsPerMs : 0;
+	// leave space for the selection outline, including fractional vertical positions
+	$: clipPath = crop
+		? `inset(-2px ${cropRight - 1}px -2px ${cropLeft - 1}px round 6px)`
+		: undefined;
+
 	$: start = visible.playbackStartTime * pixelsPerMs;
 	$: elementWidth = visible.duration * pixelsPerMs;
 	$: speed = getTimelineElementSpeed(element);
@@ -225,6 +238,7 @@
 	style:height="{CONSTS.timelineRowElementHeight}px"
 	style:width="{elementWidth}px"
 	style:transform="translate3d({start + dx}px, {dy}px, 0)"
+	style:clip-path={clipPath}
 	style:z-index={drag ? '50' : 'auto'}
 	data-element-el-index={elementIndex}
 	data-element-row-index={rowIndex}
@@ -294,6 +308,11 @@
 		{#each [TimelineElementResizeSide.LEFT, TimelineElementResizeSide.RIGHT] as side}
 			<div
 				class="timeline-row-element-handle absolute top-0 h-full z-50 bg-accent-color w-2 cursor-ew-resize touch-none"
+				class:trim-start={cropLeft > 0 && side === TimelineElementResizeSide.LEFT}
+				class:trim-end={cropRight > 0 && side === TimelineElementResizeSide.RIGHT}
+				style:transform={crop
+					? `translateX(${side === TimelineElementResizeSide.LEFT ? cropLeft : -cropRight}px)`
+					: undefined}
 				class:left-0={side === TimelineElementResizeSide.LEFT}
 				class:rounded-l={side === TimelineElementResizeSide.LEFT}
 				class:right-0={side === TimelineElementResizeSide.RIGHT}
@@ -311,6 +330,14 @@
 </div>
 
 <style lang="postcss">
+	.trim-start {
+		box-shadow: -1px 0 theme(colors.hover-outline);
+	}
+
+	.trim-end {
+		box-shadow: 1px 0 theme(colors.hover-outline);
+	}
+
 	.text-clip {
 		background-color: theme(colors.background-timeline-text);
 	}

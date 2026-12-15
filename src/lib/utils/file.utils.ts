@@ -1,4 +1,4 @@
-import { type IMedia, MediaType, type IFileMetadata } from '$lib/interfaces/Media';
+import { type IMedia, MediaType } from '$lib/interfaces/Media';
 import { get } from 'svelte/store';
 import {
 	TimelineDropArea,
@@ -73,35 +73,45 @@ export async function handleFileUpload(files: File[]) {
 }
 
 async function readMedia(file: File, type: MediaType) {
-	const src = await convertFileToDataUrl(file);
-	if (type === MediaType.Image) {
-		const image = new Image();
-		image.src = src;
-		await image.decode();
-		const previewImage = drawPreview(image, image.naturalWidth, image.naturalHeight);
-		return { src, previewImage, timelineImage: previewImage };
-	}
+	const src = URL.createObjectURL(file);
+	try {
+		if (type === MediaType.Image) {
+			const image = new Image();
+			image.src = src;
+			await image.decode();
+			const previewImage = drawPreview(image, image.naturalWidth, image.naturalHeight);
+			return { src: file, previewImage, timelineImage: previewImage };
+		}
 
-	const player = document.createElement(type === MediaType.Video ? 'video' : 'audio');
-	const metadata = await loadMedia(player, src);
-	const duration = metadata.duration;
-	if (player instanceof HTMLVideoElement) {
-		if (!player.videoWidth || !player.videoHeight) throw new Error('Missing video track');
-		const previewImage = drawPreview(player, player.videoWidth, player.videoHeight);
-		const timelineFrames = await getVideoTimelineFrames(file, duration, previewImage);
-		return { ...metadata, previewImage, timelineImage: previewImage, timelineFrames };
-	}
+		const player = document.createElement(type === MediaType.Video ? 'video' : 'audio');
+		try {
+			const duration = await loadMedia(player, src);
+			if (player instanceof HTMLVideoElement) {
+				if (!player.videoWidth || !player.videoHeight) throw new Error('Missing video track');
+				const previewImage = drawPreview(player, player.videoWidth, player.videoHeight);
+				const timelineFrames = await getVideoTimelineFrames(player, duration, previewImage);
+				return { src: file, duration, previewImage, timelineImage: previewImage, timelineFrames };
+			}
 
-	// a missing waveform shouldn't prevent importing playable audio
-	const previewImage = await generateAudioWaveform(file).catch(() => undefined);
-	const timelineImage = await generateAudioWaveformTimelineImage(
-		file,
-		convertMsToPx(duration)
-	).catch(() => undefined);
-	return { ...metadata, previewImage: previewImage ?? '', timelineImage };
+			// a missing waveform shouldn't prevent importing playable audio
+			const previewImage = await generateAudioWaveform(file).catch(() => undefined);
+			const timelineImage = await generateAudioWaveformTimelineImage(
+				file,
+				convertMsToPx(duration)
+			).catch(() => undefined);
+			return { src: file, duration, previewImage: previewImage ?? '', timelineImage };
+		} finally {
+			player.onloadeddata = player.onerror = player.onseeked = null;
+			player.removeAttribute('src');
+			player.load();
+		}
+	} finally {
+		// IndexedDB stores the file itself, never a document-scoped URL
+		URL.revokeObjectURL(src);
+	}
 }
 
-function loadMedia(player: HTMLMediaElement, src: string): Promise<Required<IFileMetadata>> {
+function loadMedia(player: HTMLMediaElement, src: string): Promise<number> {
 	return new Promise((resolve, reject) => {
 		player.preload = 'auto';
 		player.onerror = () => reject(new Error('Unreadable media'));
@@ -111,7 +121,7 @@ function loadMedia(player: HTMLMediaElement, src: string): Promise<Required<IFil
 				reject(new Error('Invalid media duration'));
 				return;
 			}
-			resolve({ src, duration });
+			resolve(duration);
 		};
 		player.src = src;
 	});
@@ -242,74 +252,33 @@ export function handleTimelineMediaDrop(
 	}
 }
 
-// create multiple preview frames for video timeline filmstrips
-function getVideoTimelineFrames(
-	file: File,
+// reuse the loaded decoder for the filmstrip
+async function getVideoTimelineFrames(
+	video: HTMLVideoElement,
 	duration: number,
 	fallbackImage: string
-): Promise<string[]> {
-	return new Promise((resolve) => {
-		if (duration <= 0) {
-			resolve([fallbackImage]);
-			return;
-		}
+) {
+	const canvas = document.createElement('canvas');
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return [fallbackImage];
 
-		const canvas = document.createElement('canvas');
-		const video = document.createElement('video');
-		const frames: string[] = [];
-		const frameCount = getTimelineFrameCount(duration);
-		const frameTimes = getTimelineFrameTimes(duration, frameCount);
-		const videoSrc = URL.createObjectURL(file);
-		const ctx = canvas.getContext('2d');
-
-		if (!ctx) {
-			URL.revokeObjectURL(videoSrc);
-			resolve([fallbackImage]);
-			return;
-		}
-
-		canvas.width = CONSTS.timelineFilmstripFrameWidth;
-		canvas.height = CONSTS.timelineFilmstripFrameHeight;
-
-		video.preload = 'auto';
-		video.muted = true;
-		video.src = videoSrc;
-
-		const resolveWithFrames = () => {
-			URL.revokeObjectURL(videoSrc);
-			resolve(frames.length > 0 ? frames : [fallbackImage]);
-		};
-
-		const captureFrameAtTime = (timeInSeconds: number): Promise<void> => {
-			return new Promise((frameResolve) => {
-				if (timeInSeconds === 0) {
-					ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-					frames.push(canvas.toDataURL('image/jpeg', 0.72));
-					frameResolve();
-					return;
-				}
-
-				video.onseeked = () => {
-					ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-					frames.push(canvas.toDataURL('image/jpeg', 0.72));
-					frameResolve();
-				};
-
-				video.onerror = () => frameResolve();
-				video.currentTime = timeInSeconds;
+	canvas.width = CONSTS.timelineFilmstripFrameWidth;
+	canvas.height = CONSTS.timelineFilmstripFrameHeight;
+	const frames: string[] = [];
+	for (const time of getTimelineFrameTimes(duration, getTimelineFrameCount(duration))) {
+		if (time > 0) {
+			const ready = await new Promise<boolean>((resolve) => {
+				video.onseeked = () => resolve(true);
+				video.onerror = () => resolve(false);
+				video.currentTime = time;
 			});
-		};
+			if (!ready) break;
+		}
 
-		video.onloadeddata = async () => {
-			for (const time of frameTimes) {
-				await captureFrameAtTime(time);
-			}
-			video.pause();
-			resolveWithFrames();
-		};
-
-		video.onerror = () => resolveWithFrames();
-	});
+		ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+		frames.push(canvas.toDataURL('image/jpeg', 0.72));
+	}
+	return frames.length ? frames : [fallbackImage];
 }
 
 function getTimelineFrameCount(duration: number): number {
@@ -356,20 +325,4 @@ export function convertFileToDataUrl(file: File): Promise<string> {
 			reject(err);
 		};
 	});
-}
-
-// source: https://gist.github.com/borismus/1032746
-// convert a base64 string into a binary UInt8Array
-export function convertDataUrlToUIntArray(dataUrl: string) {
-	const BASE64_MARKER = ';base64,';
-	const base64Index = dataUrl.indexOf(BASE64_MARKER) + BASE64_MARKER.length;
-	const base64 = dataUrl.substring(base64Index);
-	const raw = window.atob(base64);
-	const rawLength = raw.length;
-	const array = new Uint8Array(new ArrayBuffer(rawLength));
-
-	for (let i = 0; i < rawLength; i++) {
-		array[i] = raw.charCodeAt(i);
-	}
-	return array;
 }

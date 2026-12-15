@@ -453,3 +453,48 @@ test('keep the picker on screen in a narrow workbench and close it when its swat
 	await page.getByRole('textbox', { name: 'Text', exact: true }).scrollIntoViewIfNeeded();
 	await expect(picker).toBeHidden();
 });
+
+test('reload an older project with a data URL and reuse the image after undo', async ({ page }) => {
+	await page.locator('#media-upload').setInputFiles('static/icon-accent-favicon-96.png');
+	const card = page.locator('.media[draggable=true]');
+	await card.dragTo(page.locator('#timeline-scroll-container'));
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText(/Last Save/)).toBeVisible();
+
+	// emulate a pre-Blob project with the same image bytes
+	await page.evaluate(async () => {
+		const image = await (await fetch('./icon-accent-favicon-96.png')).blob();
+		const dataUrl = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result));
+			reader.onerror = () => reject(reader.error);
+			reader.readAsDataURL(image);
+		});
+		await new Promise<boolean>((resolve, reject) => {
+			const request = indexedDB.open('keyval-store');
+			request.onsuccess = () => {
+				const tx = request.result.transaction('keyval', 'readwrite');
+				const store = tx.objectStore('keyval');
+				const media = store.get('media');
+				media.onsuccess = () => store.put([{ ...media.result[0], src: dataUrl }], 'media');
+				tx.oncomplete = () => {
+					request.result.close();
+					resolve(true);
+				};
+				tx.onabort = () => reject(tx.error);
+			};
+			request.onerror = () => reject(request.error);
+		});
+	});
+	await page.reload();
+	const preview = page.locator('.preview-player img');
+	await expect(preview).toHaveAttribute('src', /^data:image\/png/);
+	await expect
+		.poll(() => preview.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+		.toBe(96);
+	await page.locator('.timeline-row-element-drag-area').click();
+	await page.keyboard.press('Delete');
+	await expect(preview).toHaveCount(0);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(preview).toBeVisible();
+});

@@ -2,7 +2,6 @@ import type { MediaType } from './Media';
 import type { MediaTimelineElementSettings } from './Timeline';
 
 interface IFfmpegElementBase {
-	mediaData: Uint8Array; // media data as an UInt8Array
 	duration: number; // duration in ms
 	offset: number; // offset in ms
 	fileExtension: string; // file extension
@@ -11,6 +10,8 @@ interface IFfmpegElementBase {
 
 export interface IFfmpegMediaElement extends IFfmpegElementBase {
 	kind: 'media';
+	mediaId?: string;
+	mediaData: Blob | string | Uint8Array;
 	mediaType: MediaType; // type of media
 	trimFromStart: number; // how much is trimmed from the start in milliseconds
 	trimFromEnd: number; // how much is trimmed from the end in milliseconds
@@ -19,6 +20,7 @@ export interface IFfmpegMediaElement extends IFfmpegElementBase {
 
 export interface IFfmpegTextElement extends IFfmpegElementBase {
 	kind: 'text';
+	mediaData: Uint8Array;
 	fileExtension: 'png';
 	overlayX: number;
 	overlayY: number;

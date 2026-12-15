@@ -7,10 +7,12 @@
 		resetOverUnderDividers
 	} from '$lib/utils/utils';
 	import { onMount } from 'svelte';
+	import { rowStride } from '$lib/utils/timeline-drop.utils';
 	import TimelineRow from './TimelineRow.svelte';
 	import TimelineRuler from './TimelineRuler.svelte';
 	import TimelineThumb from './TimelineThumb.svelte';
 	import {
+		currentTimelineScale,
 		draggedOverFirstDivider,
 		draggedUnderLastDivider,
 		horizontalScroll,
@@ -21,6 +23,7 @@
 		minTimelineScale,
 		possibleScaleValues,
 		timelineTracks,
+		windowWidth,
 		verticalScroll
 	} from '../../../stores/store';
 	import { TimelineDropArea, type ITimelineTrack } from '$lib/interfaces/Timeline';
@@ -29,6 +32,23 @@
 	import TimelineRowDivider from './TimelineRowDivider.svelte';
 	import TimelineEmpty from './TimelineEmpty.svelte';
 	import { moveTimelineThumb, mediaDropOnTimeline } from '$lib/utils/timeline.utils';
+
+	let viewportHeight = 0;
+
+	function measureViewport(node: HTMLElement) {
+		const observer = new ResizeObserver(([entry]) => (viewportHeight = entry.contentRect.height));
+		observer.observe(node);
+		return { destroy: () => observer.disconnect() };
+	}
+
+	// move the render window in chunks, leaving room to scroll before mounting more clips
+	const block = 512;
+	$: topRow = Math.floor($verticalScroll / rowStride);
+	$: firstRow = Math.max(0, topRow - 3);
+	$: lastRow = topRow + Math.ceil(viewportHeight / rowStride) + 3;
+	$: leftBlock = Math.floor($horizontalScroll / block);
+	$: from = (Math.max(0, leftBlock - 1) * block * 1000) / $currentTimelineScale;
+	$: to = (((leftBlock + 2) * block + $windowWidth) * 1000) / $currentTimelineScale;
 
 	let firstDivider: Element | null = null;
 	let lastDivider: Element | null = null;
@@ -200,6 +220,7 @@
 	<div
 		class="flex flex-col w-full h-full gap-1 overflow-x-scroll overflow-y-scroll timeline-scroll-container"
 		id="timeline-scroll-container"
+		use:measureViewport
 		on:drop={onDropElement}
 		on:dragleave={onDropElement}
 		on:dragenter={onHoverElement}
@@ -225,15 +246,9 @@
 				<div class="relative flex flex-col pl-5 pb-6 timeline-tracks">
 					<TimelineDropIndicator />
 					{#each $timelineTracks as track, i (track.trackId)}
-						<!-- the dropzone is highlighted automatically if something is hovered over it -->
-						{#if i === 0}
-							<TimelineRowDivider index={i}></TimelineRowDivider>
-							<TimelineRow {track} index={i}></TimelineRow>
-							<TimelineRowDivider index={i + 1}></TimelineRowDivider>
-						{:else}
-							<TimelineRow {track} index={i}></TimelineRow>
-							<TimelineRowDivider index={i + 1}></TimelineRowDivider>
-						{/if}
+						{#if i === 0}<TimelineRowDivider index={i} />{/if}
+						<TimelineRow {track} index={i} inView={i >= firstRow && i <= lastRow} {from} {to} />
+						<TimelineRowDivider index={i + 1} />
 					{/each}
 				</div>
 			</div>

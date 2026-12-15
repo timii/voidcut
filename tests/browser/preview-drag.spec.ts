@@ -50,9 +50,10 @@ async function addMixedMedia(page: Page) {
 			{ row, x }
 		);
 	}
-	await expect(page.locator('.preview-player video')).toHaveCount(3);
-	await expect(page.locator('.preview-player audio')).toHaveCount(4);
-	await expect(page.locator('.preview-player img')).toHaveCount(2);
+	// distant sources stay on the timeline until their preview window approaches
+	await expect(page.locator('.preview-player video')).toHaveCount(1);
+	await expect(page.locator('.preview-player audio')).toHaveCount(3);
+	await expect(page.locator('.preview-player img')).toHaveCount(1);
 }
 
 function observeDrag() {
@@ -171,10 +172,14 @@ test('playback leaves future clips idle and zoom only renders nearby frames', as
 	await page.goto('./');
 	await page.locator('#svelte-announcer').waitFor({ state: 'attached' });
 	await addMixedMedia(page);
-	const future = page.locator('.preview-player video').nth(1);
-	await future.evaluate((video) => {
-		video.addEventListener('seeking', () => video.setAttribute('data-seek', 'true'));
-	});
+	const futureId = await page
+		.locator('.timeline-row-element')
+		.filter({ has: page.locator('.timeline-filmstrip') })
+		.nth(1)
+		.getAttribute('data-element-id');
+	expect(futureId).toBeTruthy();
+	const future = page.locator(`video[data-id="${futureId}"]`);
+	await expect(future).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'Play', exact: true }).click();
 	await expect
@@ -186,19 +191,28 @@ test('playback leaves future clips idle and zoom only renders nearby frames', as
 		)
 		.toBeGreaterThan(0.3);
 	await page.getByRole('button', { name: 'Pause', exact: true }).click();
-	await expect(future).not.toHaveAttribute('data-seek', 'true');
+	await expect(future).toHaveCount(0);
 	await expect(page.locator('.element-waveform path')).toHaveCount(4);
 	await expect(page.locator('.element-waveform rect')).toHaveCount(0);
 
 	for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom In' }).click();
-	const strip = page.locator('.timeline-filmstrip').nth(1);
+	const strip = page.locator(`[data-element-id="${futureId}"] .timeline-filmstrip`);
+	await expect(strip).toHaveCount(0);
+	const scroll = page.locator('#timeline-scroll-container');
+	await scroll.evaluate((el) => (el.scrollLeft = 4700));
+	await expect(strip).toBeInViewport();
 	const width = await strip.evaluate((node) => node.clientWidth);
 	const tiles = strip.locator('img');
-	await expect(tiles).toHaveCount(0);
-	await strip.scrollIntoViewIfNeeded();
 	await expect(tiles.first()).toBeAttached();
 	const tileWidth = await tiles.first().evaluate((tile) => tile.clientWidth);
 	expect(await tiles.count()).toBeLessThan(Math.ceil(width / tileWidth));
+	const ruler = await page.locator('.timeline-ruler').boundingBox();
+	if (!ruler) throw new Error('Missing ruler');
+	await page.mouse.click(500, ruler.y + 10);
+	await expect(future).toBeVisible();
+	await expect
+		.poll(() => future.evaluate((el) => (el as HTMLVideoElement).currentTime))
+		.toBeGreaterThan(0);
 });
 
 for (const rate of [1, 4]) {
@@ -241,6 +255,20 @@ for (const rate of [1, 4]) {
 			await page.mouse.move(x + dx, y, { steps: 60 });
 			const after = await counters();
 			const metrics = await finish.evaluate((read) => read());
+			if (!move) {
+				const handle = await clip
+					.locator('.timeline-row-element-handle')
+					.nth(left ? 0 : 1)
+					.boundingBox();
+				if (!handle) throw new Error('Missing live trim handle');
+				expect(handle.x + handle.width / 2).toBeCloseTo(x + dx, 0);
+			}
+			if (rate === 1 && process.env.VOIDCUT_CAPTURE) {
+				await page.locator('.timeline-container').screenshot({
+					path: process.env.VOIDCUT_CAPTURE + '/' + gesture + '.png',
+					animations: 'disabled'
+				});
+			}
 			await page.mouse.up();
 			console.log({
 				gesture,

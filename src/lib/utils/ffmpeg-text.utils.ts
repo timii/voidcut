@@ -1,4 +1,5 @@
-import type { IFfmpegElement, IFfmpegTextElement } from '$lib/interfaces/Ffmpeg';
+import type { IFfmpegTextElement } from '$lib/interfaces/Ffmpeg';
+import { reportSafely } from './ffmpeg-input.utils';
 import { ExportFormat } from '$lib/interfaces/Ffmpeg';
 import type { ITextTimelineElement, ITextTimelineElementSettings } from '$lib/interfaces/Timeline';
 import { renderTextOverlay, type TextCanvasContext } from './text-overlay.utils';
@@ -34,12 +35,6 @@ export interface TextRasterCanvas {
 }
 
 export type TextRasterCanvasFactory = () => TextRasterCanvas;
-
-export interface GeneratedFileDependencies {
-	writeFile: (fileName: string, data: Uint8Array) => Promise<unknown>;
-	deleteFile: (fileName: string) => Promise<unknown>;
-	logCleanupError?: (message: string) => unknown;
-}
 
 export function getTextExportGeometry(
 	settings: ITextTimelineElementSettings,
@@ -124,46 +119,6 @@ export async function prepareTextFfmpegElementsForFormat(
 	);
 }
 
-export async function withGeneratedTextFiles<TResult>(
-	elements: IFfmpegElement[],
-	dependencies: GeneratedFileDependencies,
-	operation: () => Promise<TResult>
-): Promise<TResult> {
-	const writtenFiles: string[] = [];
-
-	try {
-		for (const [index, element] of elements.entries()) {
-			if (element.kind !== 'text') {
-				continue;
-			}
-
-			const fileName = createFfmpegInputFileName(index + 1, element);
-			writtenFiles.push(fileName);
-			await dependencies.writeFile(fileName, element.mediaData);
-		}
-
-		return await operation();
-	} finally {
-		for (const fileName of writtenFiles) {
-			try {
-				await dependencies.deleteFile(fileName);
-			} catch (error) {
-				reportSafely(
-					dependencies.logCleanupError,
-					`[FFMPEG] could not delete generated text file ${fileName}: ${error}`
-				);
-			}
-		}
-	}
-}
-
-export function createFfmpegInputFileName(
-	index: number,
-	element: Pick<IFfmpegElement, 'fileName' | 'fileExtension'>
-): string {
-	return `${element.fileName}_${index}.${element.fileExtension}`;
-}
-
 export const browserTextRasterDependencies: TextRasterDependencies = {
 	waitForFonts: async (elements) => {
 		if (!document.fonts) {
@@ -214,16 +169,4 @@ export function renderTextElementToCanvas(
 
 function canvasToBlob(canvas: TextRasterCanvas): Promise<Blob | null> {
 	return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-}
-
-function reportSafely(
-	report: ((message: string) => unknown) | undefined,
-	message: string
-): unknown {
-	try {
-		return report?.(message);
-	} catch {
-		// diagnostics must not change export behavior
-		return undefined;
-	}
 }

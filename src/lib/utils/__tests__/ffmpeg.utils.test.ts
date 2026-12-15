@@ -1,7 +1,13 @@
 import { currentPlaybackTime, maxPlaybackTime } from '../../../stores/store';
 import { describe, expect, it, vi } from 'vitest';
-import { ExportFormat, ExportResolution, type IFfmpegElement } from '$lib/interfaces/Ffmpeg';
+import {
+	ExportFormat,
+	ExportResolution,
+	type IFfmpegElement,
+	type IFfmpegMediaElement
+} from '$lib/interfaces/Ffmpeg';
 import { MediaType } from '$lib/interfaces/Media';
+import { withFfmpegInputs } from '../ffmpeg-input.utils';
 import { createFfmpegFlags } from '../ffmpeg.utils';
 import { prepareTextFfmpegElementsForFormat } from '../ffmpeg-text.utils';
 import { TEXT_ELEMENT_TYPE, type ITextTimelineElement } from '$lib/interfaces/Timeline';
@@ -46,7 +52,7 @@ function text(fileName: string, offset = 500, duration = 1000): IFfmpegElement {
 	};
 }
 
-function video(fileName: string): IFfmpegElement {
+function video(fileName: string): IFfmpegMediaElement {
 	return {
 		kind: 'media',
 		mediaData: new Uint8Array([3]),
@@ -330,5 +336,51 @@ describe('createFfmpegFlags text inputs', () => {
 		expect(filter).toContain('[2:a]atrim=start=0.1:duration=2');
 		expect(filter).toContain('[1:a]atrim=start=0.25:duration=4');
 		expect(flags.slice(-5)).toEqual(['-map', '[outa]', '-b:a', '224k', 'output.mp3']);
+	});
+});
+
+describe('shared export sources', () => {
+	it('writes one transferable buffer for twenty inputs while keeping every clip in the filter graph', async () => {
+		const source = new Blob([new Uint8Array([10, 20, 30])]);
+		const read = vi.spyOn(source, 'arrayBuffer');
+		const clips = Array.from({ length: 20 }, (_, i) => ({
+			...video('river'),
+			mediaId: 'video1',
+			mediaData: source,
+			offset: i * 4000
+		}));
+		const flags = createFfmpegFlags(clips, settings, 'out.mp4');
+		expect(flags.filter((arg) => arg === 'river_1.mp4')).toHaveLength(20);
+		expect(flags.filter((arg) => arg === '-i')).toHaveLength(21);
+		const writeFile = vi.fn(async (_name: string, bytes: Uint8Array) => {
+			expect([...bytes]).toEqual([10, 20, 30]);
+			structuredClone(bytes, { transfer: [bytes.buffer] });
+			return true;
+		});
+		const deleteFile = vi.fn().mockResolvedValue(true);
+		await withFfmpegInputs(clips, { writeFile, deleteFile }, async () => true);
+		expect(read).toHaveBeenCalledTimes(1);
+		expect(writeFile).toHaveBeenCalledTimes(1);
+		expect(deleteFile).toHaveBeenCalledTimes(1);
+		expect(deleteFile).toHaveBeenCalledWith('river_1.mp4');
+	});
+
+	it('keeps same-name sources separate and cleans legacy and binary inputs on failure', async () => {
+		const entries = [
+			{ ...video('same'), mediaId: 'old', mediaData: 'data:video/mp4;base64,AQI=' },
+			{ ...video('same'), mediaId: 'new', mediaData: new Blob([new Uint8Array([3, 4])]) }
+		];
+		const writeFile = vi.fn().mockResolvedValue(true);
+		const deleteFile = vi.fn().mockResolvedValue(true);
+		await expect(
+			withFfmpegInputs(entries, { writeFile, deleteFile }, async () => {
+				throw new Error('failed');
+			})
+		).rejects.toThrow('failed');
+		expect(writeFile.mock.calls).toEqual([
+			['same_1.mp4', new Uint8Array([1, 2])],
+			['same_2.mp4', new Uint8Array([3, 4])]
+		]);
+		expect(deleteFile.mock.calls).toEqual([['same_1.mp4'], ['same_2.mp4']]);
 	});
 });

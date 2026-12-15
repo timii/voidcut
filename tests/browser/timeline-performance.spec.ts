@@ -51,7 +51,8 @@ async function restoreProject(page: Page, count: number, duration = 180000) {
 		{ count, duration }
 	);
 	await page.reload();
-	await expect(page.locator('.text-clip')).toHaveCount(count);
+	await expect(page.locator('.timeline-row')).toHaveCount(count);
+	await expect(page.locator('[data-element-id="clip-0"]')).toBeVisible();
 	await page.evaluate(() => document.fonts.ready.then(() => true));
 }
 
@@ -66,6 +67,16 @@ async function capture(page: Page, name: string) {
 for (const clips of [10, 50, 100]) {
 	test(`move across tracks and undo with ${clips} clips`, async ({ page }) => {
 		await restoreProject(page, clips, 600000);
+		const mounted = await page.locator('.text-clip').count();
+		expect(mounted).toBeLessThan(10);
+		if (clips === 100) {
+			const scroll = page.locator('#timeline-scroll-container');
+			await scroll.evaluate((el) => el.scrollTo(el.scrollWidth, el.scrollHeight));
+			await expect(page.locator('[data-element-id="clip-99"]')).toBeInViewport();
+			await expect(page.locator('[data-element-id="clip-0"]')).toHaveCount(0);
+			await scroll.evaluate((el) => el.scrollTo(0, 0));
+			await expect(page.locator('[data-element-id="clip-0"]')).toBeInViewport();
+		}
 		const session = await page.context().newCDPSession(page);
 		await session.send('Performance.enable');
 		const read = async () => {
@@ -95,6 +106,7 @@ for (const clips of [10, 50, 100]) {
 		console.log(
 			JSON.stringify({
 				clips,
+				mounted,
 				moveMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000),
 				layouts: after.LayoutCount - before.LayoutCount,
 				releaseMs: Math.round((released.TaskDuration - releaseStart.TaskDuration) * 1000)
@@ -140,12 +152,16 @@ test('hour-long ruler, scrolling, zoom and scrubbing', async ({ page }) => {
 	expect(await ticks.count()).toBeLessThan(50);
 	await page.getByRole('button', { name: 'Fit To Screen' }).click();
 	await expect.poll(() => scroll.evaluate((el) => el.scrollLeft)).toBe(0);
+	await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+	await expect(page.locator('[data-element-id="clip-9"]')).toBeInViewport();
 	const last = await page.locator('[data-element-id="clip-9"]').boundingBox();
 	if (!last) throw new Error('Missing final clip');
 	expect(last.x).toBeGreaterThan(1400);
 	expect(last.x + last.width).toBeLessThanOrEqual(1440);
 	expect(await ticks.count()).toBeLessThan(100);
 	await page.mouse.move(600, 300);
+	await scroll.evaluate((el) => (el.scrollTop = 0));
+	await expect(page.locator('[data-element-id="clip-0"]')).toBeInViewport();
 	await capture(page, 'fit');
 	await page.getByRole('button', { name: 'Zoom In' }).click();
 	await expect.poll(() => scroll.evaluate((el) => el.scrollWidth)).toBeGreaterThan(4500);

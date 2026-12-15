@@ -1,5 +1,56 @@
 # Editor performance audit
 
+## Phase 3 · Media memory, offscreen clips and trimming
+
+### Results against Phase 2
+
+We reran the benchmarks against `c10aba1` on the same development server. Values are medians of three Chromium runs per revision. The media case imports a 15.023 s MP4, saves it, then restores 20 sequential clips using the same source at 40 px/s in a 1440 × 900 viewport.
+
+| At the start of the repeated-video project      |                    Phase 2 |         Phase 3 |
+| ----------------------------------------------- | -------------------------: | --------------: |
+| Source payload                                  | 3,330,858 ASCII characters | 2,498,125 bytes |
+| Preview video elements                          |                         20 |               1 |
+| Mounted timeline clips                          |                         20 |               5 |
+| JavaScript heap after forced garbage collection |                   8.82 MiB |        5.35 MiB |
+| Main-thread task time during import             |                      50 ms |           34 ms |
+
+The file payload is 25% smaller without base64 encoding. The heap sample was 39% lower after reload. The payload excludes thumbnails, tracks and IndexedDB overhead. Chromium’s heap counter excludes most native decoder, GPU and file storage costs. The number of players still grows with simultaneous layers. A unit test verifies that 20 clips sharing one source require one worker file write while keeping all 20 FFmpeg inputs. We did not measure encoding speed.
+
+At 10, 50 and 100 staggered caption tracks, nine clip components mounted initially in each test. The row containers remain available for drops. Median cross-row movement took 87 → 90 ms, 81 → 72 ms and 85 → 74 ms respectively. The hour-long timeline took 16 → 15 ms to zoom and 85 → 81 ms to scrub. The playhead moved on 73 of 73 sampled frames in both versions.
+
+In the original ten-element mixed project, dragging preview text caused zero timeline mutations. The 95th percentile frame interval held at 16.67 ms with no gaps above 25 ms at either CPU setting. At 4× slowdown, median p95 pointer dispatch increased from 0.22 to 0.38 ms. Dispatch measures synchronous handlers only. These results do not establish an improvement in perceived text drag latency.
+
+### Live trimming
+
+The mixed-media benchmark at 2000 × 1140 records main-thread task time and layout counts over 60 pointer moves before release. These are medians from the final gesture rerun.
+
+| Gesture                  | Normal CPU, Phase 2 → 3 | 4× slowdown, Phase 2 → 3 | Layouts at 4×, Phase 2 → 3 |
+| ------------------------ | ----------------------: | -----------------------: | -------------------------: |
+| Move video               |              75 → 75 ms |             278 → 262 ms |                      3 → 4 |
+| Shorten video from start |            108 → 109 ms |             373 → 297 ms |                     60 → 0 |
+| Shorten video from end   |             99 → 100 ms |             501 → 301 ms |                     60 → 0 |
+| Shorten audio from end   |            109 → 110 ms |             384 → 298 ms |                     60 → 1 |
+
+The consistent gain was eliminating repeated layout during shortening. The slower CPU simulation showed 20–40% lower trim task time. At normal speed the median difference was 1 ms. Runs varied considerably. Before the final outline adjustment the Phase 3 medians at 4× were 344, 356 and 309 ms for those three trims. Both batches had the same trim layout counts and no sampled gaps above 25 ms. Moving the handle and clipping the strip also increased DOM mutations on end trims from 60 to 122. The timings are diagnostic and exclude release, decoding after a seek and the time until a frame reaches the display.
+
+### Verification
+
+The final checks passed all 259 unit tests, 35 browser tests, Svelte diagnostics, ESLint and Prettier on the changed code. The three-run benchmark passed 39 cases. After refining the trim outline we reran the full suite and the six gesture benchmarks. The real export test trimmed a clip to one second, duplicated it and decoded the downloaded MP4 in Chromium. It verified a height of 480 pixels and a duration of two seconds.
+
+All six automated screenshot comparisons passed. Against the local Phase 2 captures, the final caption, resize, move, drop, scroll and scrub images matched exactly. Fit to Screen differed at one pixel by at most 2/255. The mixed preview had small color differences up to 7/255. The two live video trim captures differed at 85 and 84 of 776,000 pixels, confined to the edges of the handles. We inspected the outlines, filmstrips and audio waveform and verified live handle position, committed geometry and undo. These checks cover development Chromium with example media. Production builds, other browsers, total system memory and the original project on the user's hardware remain unverified.
+
+To reproduce, use the verification steps below and choose a new `VOIDCUT_CAPTURE` directory. The media cases require the ignored local examples listed in `preview-drag.spec.ts`. Set `$env:VOIDCUT_EXPORT = '1'` alongside `VOIDCUT_PERF` for the export test. It downloads the application's FFmpeg core from unpkg. For three timing samples without re-encoding each time, run `npm run test:browser -- --workers=1 preview-drag timeline-performance media-performance --repeat-each=3 --grep-invert "export two"`. Captures and visual checks happen outside the measured gestures.
+
+### What changed
+
+- `Media.ts` allows original files and older data URLs. `file.utils.ts` keeps new imports as files in IndexedDB and uses one temporary video player for metadata, the thumbnail and the filmstrip. It releases the player and URL even when decoding fails.
+- `media-sources.utils.ts` shares a preview URL for each file and releases it on replacement, removal or editor teardown. It reads bytes for export on demand. `media-sources.utils.test.ts` checks sharing, replacement, cleanup and old data URLs.
+- `Player.ts` limits registered players to media elements and drops the stale URL field. `PreviewPlayer.svelte` mounts clips intersecting a time window from one second before the current whole second to three seconds after it. Overlapping clips keep their stacking order. Players leaving that window release their media and audio connections. A paused seek now positions the newly mounted video at the requested frame.
+- `Timeline.svelte` tracks visible rows and 512 px scroll sections with a buffer. `TimelineRow.svelte` keeps the drop targets and selected clip available during scrolling, while distant clips skip their component, waveform and thumbnail work. `TimelineRowElement.svelte` crops the existing strip and moves the handle during inward audio and video trims. Release commits the new width. Extending a clip still uses normal resizing.
+- `Ffmpeg.ts` carries a source ID and the original media into export. `ffmpeg-input.utils.ts` writes one buffer per source, keeps independent FFmpeg input streams for each clip and cleans up on errors. `ffmpeg-text.utils.ts` delegates that file handling to the shared helper. `ffmpeg.utils.ts` indexes media by ID, uses the shared input names and releases scratch files and download URLs.
+- `ffmpeg.utils.test.ts` checks shared inputs, transferred buffers, different files with the same name and failed exports. `ffmpeg-text.utils.test.ts` exercises text cleanup through the shared helper.
+- `media-performance.spec.ts` adds the repeated-video workload, a seek to the final clip and back, playback across a cut and a real MP4 export. `preview-drag.spec.ts` checks player counts, paused seeks and live trim handles. `timeline-performance.spec.ts` checks the mounted clip count and scrolling to distant tracks. `workbench.spec.ts` reloads an older image project and checks deletion and undo.
+
 ## Phase 2 · Timeline and playback
 
 ### Results against Phase 1

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { afterUpdate, onDestroy } from 'svelte';
+	import { createPreviewSources } from '$lib/utils/media-sources.utils';
 	import { MediaType } from '$lib/interfaces/Media';
 	import type {
 		IAudioTimelineElementSettings,
@@ -8,7 +10,6 @@
 	} from '$lib/interfaces/Timeline';
 	import type { IPlayerElement, IPlayerElementsMap } from '$lib/interfaces/Player';
 	import { TEXT_ELEMENT_TYPE } from '$lib/interfaces/Timeline';
-	import type { ITimelineTrack } from '$lib/interfaces/Timeline';
 	import {
 		getCurrentMediaTime,
 		getFadeVolumeMultiplier,
@@ -40,19 +41,31 @@
 	let audioContext: AudioContext | undefined;
 	type PreviewTimelineElement = IPlayerElement | ITextTimelineElement;
 
-	$: timelineElements = flattenTimelineTracks($timelineTracks);
+	const previewSources = createPreviewSources();
+	$: sources = previewSources.update($availableMedia);
+	$: clips = $timelineTracks.flatMap((track) => track.elements);
+
+	onDestroy(() => {
+		previewSources.destroy();
+		audioContext?.close();
+	});
 
 	$: previewTime =
 		$currentPlaybackTime === $maxPlaybackTime && $maxPlaybackTime > 0
 			? $currentPlaybackTime - 0.001
 			: $currentPlaybackTime;
 
-	// map to hold references to each player element and its properties using its elementId as a key
-	let playerElementsMap: IPlayerElementsMap = {};
-	$: filterPlayerElementsMap(playerElementsMap);
+	// preload upcoming cuts without keeping distant decoders alive
+	$: second = Math.floor(previewTime / 1000);
+	$: timelineElements = clips.filter(
+		(clip) =>
+			clip.playbackStartTime < (second + 3) * 1000 &&
+			clip.playbackStartTime + clip.duration > (second - 1) * 1000
+	);
 
-	let wasPlaying = false;
-	$: syncPlayback($previewPlaying, $currentPlaybackTime);
+	const playerElementsMap: IPlayerElementsMap = {};
+	// newly mounted players must be available before syncing a seek
+	afterUpdate(() => syncPlayback($previewPlaying, previewTime));
 
 	// handle preview player sizing when either window height or width change
 	$: $windowWidth, $windowHeight, handleWindowWidthOrHeightChange();
@@ -80,21 +93,25 @@
 
 	// inactive clips need a pause on exit, never a seek on every playback tick
 	function syncPlayback(playing: boolean, time: number) {
-		if (!playing && !wasPlaying) return;
-		if (playing && !wasPlaying && audioContext?.state === 'suspended') {
-			audioContext.resume();
-		}
-		wasPlaying = playing;
+		if (playing && audioContext?.state === 'suspended') audioContext.resume();
 
 		for (const { el, properties } of Object.values(playerElementsMap)) {
-			if (!(el instanceof HTMLMediaElement)) continue;
-			if (!playing || !isTimelineElementVisible(time, properties)) {
+			if (!isTimelineElementVisible(time, properties)) {
 				if (!el.paused) el.pause();
 				continue;
 			}
 
-			configureMediaElement(el, properties);
 			const mediaTime = getCurrentMediaTime(properties);
+			if (!playing) {
+				if (!el.paused) el.pause();
+				// a paused scrub should display the requested video frame
+				if (el instanceof HTMLVideoElement && Math.abs(el.currentTime - mediaTime) > 0.001) {
+					el.currentTime = mediaTime;
+				}
+				continue;
+			}
+
+			configureMediaElement(el, properties);
 			if (el.paused) {
 				syncMediaElementPlayback(el, true, mediaTime, true);
 			} else if (Math.abs(mediaTime - el.currentTime) > 0.2) {
@@ -160,39 +177,23 @@
 		return gainNode;
 	}
 
-	// filter the given map by removing keys where the "el" property in the value is null
-	function filterPlayerElementsMap(map: IPlayerElementsMap) {
-		// loop through map and filter out elements where the element is null
-		for (const [key, value] of Object.entries(map)) {
-			if (value.el === null) {
-				delete playerElementsMap[key];
+	function registerPlayer(el: HTMLMediaElement, element: IPlayerElement) {
+		const id = element.elementId;
+		playerElementsMap[id] = { el, properties: element };
+		return {
+			update(next: IPlayerElement) {
+				playerElementsMap[id].properties = next;
+			},
+			destroy() {
+				const { audio } = playerElementsMap[id];
+				audio?.sourceNode.disconnect();
+				audio?.gainNode.disconnect();
+				delete playerElementsMap[id];
+				el.pause();
+				el.removeAttribute('src');
+				el.load();
 			}
-		}
-	}
-
-	// create a flattened array of timeline elements from a given array of tracks
-	function flattenTimelineTracks(arr: ITimelineTrack[]): PreviewTimelineElement[] {
-		// go through each track, return the flattened elements array and flatten the end result after all tracks have been iterated through so we end up with a flat array of all elements in all tracks
-		const sources = new Map($availableMedia.map((media) => [media.mediaId, media.src]));
-		const flatArr = arr.flatMap((track) =>
-			track.elements.map((el) => {
-				if (el.type === TEXT_ELEMENT_TYPE) {
-					return el;
-				}
-
-				const playerEl: IPlayerElement = { ...el, src: sources.get(el.mediaId) };
-
-				// if key with matching element id exists, add the media properties to the value
-				playerElementsMap[playerEl.elementId] = {
-					...playerElementsMap[playerEl.elementId],
-					properties: playerEl
-				};
-
-				return playerEl;
-			})
-		);
-
-		return flatArr.length > 0 ? flatArr : [];
+		};
 	}
 
 	function isTimelineElementVisible(time: number, element: PreviewTimelineElement): boolean {
@@ -287,8 +288,8 @@
 							opacity: {getVisualOpacity(element)};
 							transform: {getVisualTransform(element)};
 						"
-						src={element.src}
-						bind:this={playerElementsMap[element.elementId].el}
+						src={sources.get(element.mediaId)}
+						use:registerPlayer={element}
 					></video>
 				</div>
 			</div>
@@ -302,8 +303,8 @@
 					display: {displayMediaElement(previewTime, element)};
 					z-index:{timelineElements.length - i};
 				"
-				src={element.src}
-				bind:this={playerElementsMap[element.elementId].el}
+				src={sources.get(element.mediaId)}
+				use:registerPlayer={element}
 			></audio>
 		{:else if element.type === MediaType.Image}
 			{@const layout = getVisualLayout(element)}
@@ -316,9 +317,8 @@
 			>
 				<div class="overflow-hidden" style={getFrameStyle(layout)}>
 					<img
-						src={element.src}
+						src={sources.get(element.mediaId)}
 						alt=""
-						bind:this={playerElementsMap[element.elementId].el}
 						class="w-full h-full pointer-events-none"
 						style="
 							object-fit: {layout.objectFit};

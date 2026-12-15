@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { TimelineDropArea, type ITimelineTrack } from '$lib/interfaces/Timeline';
-	import { currentTimelineScale } from '../../../stores/store';
+	import { currentTimelineScale, selectedElement } from '../../../stores/store';
 	import TimelineRowElement from './TimelineRowElement.svelte';
 	import { CONSTS } from '$lib/utils/consts';
 	import { convertMsToPx, isDraggedElementAFile, resetOverUnderDividers } from '$lib/utils/utils';
@@ -9,6 +9,9 @@
 
 	export let track: ITimelineTrack;
 	export let index: number;
+	export let inView: boolean;
+	export let from: number;
+	export let to: number;
 
 	let dropZonePositionLeft = 0;
 	let hoverElement = false;
@@ -90,6 +93,9 @@
 	></div>
 
 	{#each track.elements as element, elementIndex (element.elementId)}
-		<TimelineRowElement {element} {elementIndex} rowIndex={index}></TimelineRowElement>
+		<!-- retain the selected clip so a captured drag survives scrolling -->
+		{#if element.elementId === $selectedElement.elementId || (inView && element.playbackStartTime < to && element.playbackStartTime + element.duration >= from)}
+			<TimelineRowElement {element} {elementIndex} rowIndex={index} />
+		{/if}
 	{/each}
 </div>

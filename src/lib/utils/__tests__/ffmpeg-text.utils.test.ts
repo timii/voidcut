@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TEXT_ELEMENT_TYPE, type ITextTimelineElement } from '$lib/interfaces/Timeline';
 import { ExportFormat } from '$lib/interfaces/Ffmpeg';
+import { withFfmpegInputs } from '../ffmpeg-input.utils';
 import type { TextCanvasContext } from '../text-overlay.utils';
 import {
 	getTextExportGeometry,
 	prepareTextFfmpegElements,
 	prepareTextFfmpegElementsForFormat,
 	renderTextElementToCanvas,
-	type TextRasterCanvas,
-	withGeneratedTextFiles
+	type TextRasterCanvas
 } from '../ffmpeg-text.utils';
 
 function textElement(overrides: Partial<ITextTimelineElement> = {}): ITextTimelineElement {
@@ -263,7 +263,7 @@ describe('prepareTextFfmpegElements', () => {
 	});
 });
 
-describe('withGeneratedTextFiles', () => {
+describe('withFfmpegInputs', () => {
 	it('removes generated files after a successful operation', async () => {
 		const writeFile = vi.fn().mockResolvedValue(true);
 		const deleteFile = vi.fn().mockResolvedValue(true);
@@ -275,7 +275,7 @@ describe('withGeneratedTextFiles', () => {
 		)[0];
 
 		await expect(
-			withGeneratedTextFiles([element], { writeFile, deleteFile }, async () => 'done')
+			withFfmpegInputs([element], { writeFile, deleteFile }, async () => 'done')
 		).resolves.toBe('done');
 		expect(writeFile).toHaveBeenCalledWith('text-overlay-0_1.png', element.mediaData);
 		expect(deleteFile).toHaveBeenCalledWith('text-overlay-0_1.png');
@@ -298,7 +298,7 @@ describe('withGeneratedTextFiles', () => {
 			.mockRejectedValueOnce(new Error('write failed'));
 
 		await expect(
-			withGeneratedTextFiles(elements, { writeFile, deleteFile }, async () => 'unused')
+			withFfmpegInputs(elements, { writeFile, deleteFile }, async () => 'unused')
 		).rejects.toThrow('write failed');
 		expect(deleteFile).toHaveBeenCalledTimes(2);
 		expect(deleteFile).toHaveBeenCalledWith('text-overlay-0_1.png');
@@ -307,7 +307,7 @@ describe('withGeneratedTextFiles', () => {
 		writeFile.mockReset().mockResolvedValue(true);
 		deleteFile.mockClear();
 		await expect(
-			withGeneratedTextFiles(elements, { writeFile, deleteFile }, async () => {
+			withFfmpegInputs(elements, { writeFile, deleteFile }, async () => {
 				throw new Error('export failed');
 			})
 		).rejects.toThrow('export failed');
@@ -323,7 +323,7 @@ describe('withGeneratedTextFiles', () => {
 		)[0];
 
 		await expect(
-			withGeneratedTextFiles(
+			withFfmpegInputs(
 				[element],
 				{
 					writeFile: vi.fn().mockResolvedValue(true),
@@ -346,7 +346,7 @@ describe('withGeneratedTextFiles', () => {
 		)[0];
 
 		await expect(
-			withGeneratedTextFiles(
+			withFfmpegInputs(
 				[element],
 				{
 					writeFile: vi.fn().mockResolvedValue(true),
